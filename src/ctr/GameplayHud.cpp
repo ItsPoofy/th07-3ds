@@ -7,6 +7,7 @@
 #include "Menu.hpp"
 #include "PortraitBlend.hpp"
 #include "Renderer.hpp"
+#include "TiledTexture.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -166,6 +167,33 @@ void UpdatePortrait(int side)
     expressions[side].Tick();
 }
 
+// Ignore translucent effects such as Youmu's phantom and isolated edge pixels.
+int PortraitInset(const C3D_Tex &texture, const AnmLoadedSprite &sprite, int left, int width)
+{
+    if (texture.fmt != GPU_RGBA8 && texture.fmt != GPU_RGBA4)
+        return 0;
+    const int x = int(sprite.startPixelInclusive.x) + left;
+    const int y = int(sprite.startPixelInclusive.y);
+    if (x < 0 || y < 0 || x + width > texture.width)
+        return 0;
+
+    const int rows = std::min(int(sprite.heightPx), texture.height - y);
+    for (int row = 0; row < rows; ++row)
+    {
+        int opaque = 0;
+        for (int column = 0; column < width; ++column)
+        {
+            const auto offset = CtrTexture::TexelOffset(x + column, y + row, texture.width);
+            const bool solid = texture.fmt == GPU_RGBA8 ?
+                (static_cast<const u32 *>(texture.data)[offset] & 255) >= 224 :
+                (static_cast<const u16 *>(texture.data)[offset] & 15) >= 14;
+            if (solid && ++opaque == 8)
+                return std::max(0, row - 12);
+        }
+    }
+    return 0;
+}
+
 void DrawExpression(Renderer &renderer, int side, int index, int alpha)
 {
     const auto *sprite = g_AnmManager->GetSprite(faceBase[side] + index);
@@ -181,15 +209,23 @@ void DrawExpression(Renderer &renderer, int side, int index, int alpha)
     }
     Tex3DS_SubTexture sub{u16(sprite->widthPx), u16(sprite->heightPx), sprite->uvStart.x,
                           1 - sprite->uvStart.y, sprite->uvEnd.x, 1 - sprite->uvEnd.y};
-    // All TH07 portraits use a 512-row canvas (510 without its gutters).
-    // Anchor that canvas to one baseline, preserving the artist's headroom.
-    const float scale = 97.f / 126;
-    const int top = settings.mode == TopOnly ? 26 : 50;
-    const float y = top + (512 - sub.height) * scale / 2;
-    const int height = std::min<int>(sub.height, int((240 - y) / scale + .5f));
+    constexpr float scale = 97.f / 126;
     const int width = std::min<int>(126, sub.width);
-    Crop({gpu, &sub}, (sub.width - width) / 2, 0, width, height,
-         (side ? 303 : 0) + (97 - width * scale) / 2, y, scale, scale, alpha);
+    const int left = (sub.width - width) / 2;
+    struct Inset
+    {
+        int spriteId = -1;
+        int rows = 0;
+    };
+    static Inset cache[2][hidden];
+    auto &inset = cache[side][index];
+    if (inset.spriteId != sprite->spriteId)
+        inset = {sprite->spriteId, PortraitInset(*gpu, *sprite, left, width)};
+
+    const int top = settings.mode == TopOnly ? 26 : 50;
+    const int height = std::min(sub.height - inset.rows, int((240 - top) / scale + .5f));
+    Crop({gpu, &sub}, left, inset.rows, width, height,
+         (side ? 303 : 0) + (97 - width * scale) / 2, top, scale, scale, alpha);
 }
 
 void Portrait(Renderer &renderer, int side, int alpha)
