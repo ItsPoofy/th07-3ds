@@ -68,6 +68,16 @@ void GameWindow::Present()
     }
 }
 
+#ifdef __3DS__
+static bool FastReplay()
+{
+    return g_Supervisor.curState == SUPERVISOR_STATE_GAMEMANAGER &&
+           g_Supervisor.wantedState == g_Supervisor.curState && g_GameManager.replay &&
+           !g_GameManager.demo && g_GameManager.notInMenu && !g_GameManager.isInPauseMenu &&
+           !g_GameManager.isInRetryMenu && !Ctr::FirstSceneFrame() && (hidKeysHeld() & KEY_R);
+}
+#endif
+
 RenderResult GameWindow::Render()
 {
     if (!this->isAppActive)
@@ -119,11 +129,23 @@ RenderResult GameWindow::Render()
     u64 timeToRender = SDL_GetTicksNS();
 #endif
 
+#ifdef __3DS__
+    // Like TH06, run up to four replay ticks per clock step, capped at eight per presentation.
+    unsigned repeats = 0;
+    for (unsigned steps = 0; steps < 8; ++steps)
+    {
+        if (repeats && FastReplay())
+            --repeats;
+        else
+        {
+            if (this->accumulator < targetDt)
+                break;
+            this->accumulator -= targetDt;
+            repeats = FastReplay() ? 3 : 0;
+        }
+#else
     while (this->accumulator >= targetDt)
     {
-#ifdef __3DS__
-        // A scene change can reset the accumulator inside the update.
-        this->accumulator -= targetDt;
 #endif
         chainRes = g_Chain.RunCalcChain();
         g_SoundPlayer.ProcessQueues();

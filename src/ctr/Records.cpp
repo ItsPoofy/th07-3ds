@@ -470,7 +470,7 @@ void drawReplay(bool top, int step, int cursor)
         }
         if (valid)
         {
-            print(x + 68, y, 10, color, 88, "%10u", stageScores[idx][j]);
+            print(x + 68, y, 10, color, 88, "%9u0", stageScores[idx][j]);
         }
         else
         {

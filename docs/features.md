@@ -32,6 +32,8 @@ In Spell History, use up and down to select a card, left and right to change pag
 
 Choose one of 15 slots after a run and enter a name of up to eight characters. The game asks before overwriting a saved replay. The files are stored in `/3ds/th07/replay/` as `th7_01.rpy` through `th7_15.rpy`.
 
+To import a PC replay, copy it to the same folder with a name such as `th7_ud2355.rpy`. Hold **R** during playback to fast-forward at up to 4× speed.
+
 New replays remember the Point of Collection setting, language, and player sprites for each stage. Your own settings return when playback ends.
 
 ## Music Room

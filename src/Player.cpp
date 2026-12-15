@@ -1202,12 +1202,10 @@ void Player::Die()
     this->invulnerabilityTimer = 0;
     g_SoundPlayer.PlaySoundByIdx(SOUND_PICHUN, 0);
 
-    // touch controls are a bit more tricky to deathbomb since your finger doesn't rest on a key
-    // that you can physically actuate the moment you need to deathbomb, so because im just such
-    // a nice person there's a 5 frame leniency for touch users (ONLY FOR IF YOU BOMBED WITH
-    // TOUCH!!!!!)
-    this->respawnTimer = g_Player.shooterData->initialRespawnTimer +
-                         (Touch::WasUsedThisRun() ? Touch::DEATHBOMB_TOLERANCE : 0);
+    // A previous deathbomb can leave a shorter window for the next hit.
+    // Preserve it for controller play and replays, as on PC.
+    if (Touch::WasUsedThisRun())
+        this->respawnTimer = g_Player.shooterData->initialRespawnTimer + Touch::DEATHBOMB_TOLERANCE;
 }
 
 i32 Player::HandlePlayerInputs()
