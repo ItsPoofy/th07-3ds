@@ -1,4 +1,11 @@
+#ifdef __3DS__
+#include "ctr/AssetRoot.hpp"
+#endif
 #include "FileSystem.hpp"
+#ifdef __3DS__
+#include "ctr/AssetPack.hpp"
+#include "ctr/Menu.hpp"
+#endif
 
 #include <cstdio>
 
@@ -36,6 +43,28 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
         {
             filename++;
         }
+#ifdef __3DS__
+        // Resolve player art at load time, retaining the base archive as fallback.
+        if (!strncmp(filename, "player0", 7) && filename[7] >= '0' && filename[7] <= '2' &&
+            !strcmp(filename + 8, ".anm"))
+        {
+            static const char *characters[] = {"reimu", "marisa", "sakuya"};
+            char variant[128];
+            snprintf(variant, sizeof(variant), TH07_ASSET_ROOT "variants/%s-%s/textures/%s",
+                     characters[filename[7] - '0'], Ctr::settings.newSprites ? "new" : "old", filename);
+            if (auto *asset = OpenFile(variant, 1))
+                return asset;
+        }
+        if (Ctr::settings.english)
+        {
+            static Ctr::AssetPack english(TH07_ASSET_ROOT "en/th07.pack");
+            if (auto *asset = english.Read(filename, g_LastFileSize))
+                return asset;
+        }
+        static Ctr::AssetPack pack(TH07_ASSET_ROOT "th07.pack");
+        g_LastFileSize = 0;
+        return pack.Read(filename, g_LastFileSize);
+#else
         fsize = g_Pbg4Archive.GetEntrySize(filename);
         g_LastFileSize = fsize;
         if (fsize == 0)
@@ -55,6 +84,7 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
             g_Pbg4Archive.ReadDecompressEntry(filename, buf);
             return buf;
         }
+#endif
     }
     Supervisor::DebugPrint("%s Load ... \n", filepath);
     file = SDL_IOFromFile(filepath, "rb");
@@ -135,7 +165,11 @@ std::string FileSystem::GetBasePath(const char *filename)
         return std::string(path) + '/' + filename;
     }
 #endif
+#ifdef __3DS__
+    const char *basePath = TH07_ASSET_ROOT;
+#else
     const char *basePath = SDL_GetBasePath();
+#endif
     if (basePath)
     {
         return std::string(basePath) + filename;

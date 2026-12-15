@@ -60,7 +60,10 @@ void GetWindowSize(i32 *w, i32 *h)
     *h = 480;
     if (g_GameWindow.window)
     {
-        SDL_GetWindowSize(g_GameWindow.window, w, h);
+        int width, height;
+        SDL_GetWindowSize(g_GameWindow.window, &width, &height);
+        *w = width;
+        *h = height;
     }
 }
 

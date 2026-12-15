@@ -9,6 +9,7 @@
 #include "SoundPlayer.hpp"
 #include "Supervisor.hpp"
 
+#ifndef __3DS__
 ZunResult MusicRoom::CheckInputEnable()
 {
     i32 i;
@@ -369,6 +370,8 @@ ZunResult MusicRoom::DeletedCallback(MusicRoom *arg)
     arg->drawChain = NULL;
     return ZUN_SUCCESS;
 }
+
+#endif
 
 ZunResult MusicRoom::RegisterChain()
 {

@@ -391,6 +391,8 @@ struct ResultScreen
     static u32 OnUpdate(ResultScreen *arg);
     static u32 OnDraw(ResultScreen *arg);
 
+    void InitRankings();
+    void CountCaptures();
     ZunResult CheckConfirmButton();
     ZunResult DrawFinalStats();
     i32 DrawStats();
@@ -447,7 +449,7 @@ struct ResultScreen
     i32 diffPlayed;
     i32 cheatCodeStep;
     ZunBool isClearingReplayName;
-    char replayName[8];
+    char replayName[9];
     i32 unused_4c;
     i32 spellsCapturedPerShot[SHOT_COUNT + 1];
     u8 lastTotalSeconds;

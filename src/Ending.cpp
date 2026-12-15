@@ -166,7 +166,7 @@ ZunResult Ending::ParseEndFile()
     i32 anmScriptIdx;
     i32 i;
     i32 index;
-    char buf[68];
+    char buf[128];
 
     index = 0;
     memset(buf, 0, sizeof(buf));
@@ -221,6 +221,13 @@ ZunResult Ending::ParseEndFile()
         switch (*this->endFileDataPtr)
         {
         case '@':
+            if (index != 0)
+            {
+                if (index >= int(sizeof(buf)) - 1)
+                    return ZUN_ERROR;
+                buf[index++] = *this->endFileDataPtr++;
+                break;
+            }
             this->endFileDataPtr++;
             switch (*this->endFileDataPtr)
             {
@@ -361,7 +368,7 @@ ZunResult Ending::ParseEndFile()
             if (index != 0)
             {
                 AnmManager::DrawVmTextFmt(g_AnmManager, &this->sprites[this->timesFileParsed],
-                                          this->textColor.color, 0xffffffff, buf);
+                                          this->textColor.color, 0xffffffff, "%s", buf);
                 this->sprites[this->timesFileParsed].SetInterrupt(1);
             }
             while (*this->endFileDataPtr == '\n' || *this->endFileDataPtr == '\0' ||
@@ -382,10 +389,9 @@ ZunResult Ending::ParseEndFile()
             this->timesFileParsed++;
             goto stop;
         default:
-            buf[index] = *this->endFileDataPtr;
-            buf[index + 1] = this->endFileDataPtr[1];
-            index += 2;
-            this->endFileDataPtr = this->endFileDataPtr + 2;
+            if (index >= int(sizeof(buf)) - 1)
+                return ZUN_ERROR;
+            buf[index++] = *this->endFileDataPtr++;
             break;
         }
     }

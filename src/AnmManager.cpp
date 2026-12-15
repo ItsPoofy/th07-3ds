@@ -1,4 +1,11 @@
+#ifdef __3DS__
+#include "ctr/AssetRoot.hpp"
+#endif
 #include "AnmManager.hpp"
+#ifdef __3DS__
+#include "ctr/Renderer.hpp"
+#include <bit>
+#endif
 
 #include <SDL3_image/SDL_image.h>
 #include <algorithm>
@@ -7,6 +14,8 @@
 #include <cstring>
 
 #include "AnmVm.hpp"
+#include "AnmIdx.hpp"
+#include <memory>
 #include "FileSystem.hpp"
 #include "GameErrorContext.hpp"
 #include "GameWindow.hpp"
@@ -154,10 +163,33 @@ ZunResult AnmManager::LoadTexture(i32 textureIdx, const char *texturePath, u32 c
 
 ZunResult AnmManager::LoadTextureEmbedded(u32 textureIdx, ZunImageInfoEmbedded *imageInfo)
 {
-    SDL_Surface *surface;
-
     ReleaseTexture(textureIdx);
 
+#ifdef __3DS__
+    const u16 format = imageInfo->format;
+    if (format == 0x8001 || format == 0x8005 || format == 0x8003)
+    {
+        const unsigned width = imageInfo->width;
+        const unsigned height = imageInfo->height;
+        const bool rgba8 = format == 0x8001;
+        if (width < 8 || height < 8 || width > 1024 || height > 1024 ||
+            (width & (width - 1)) || (height & (height - 1)) ||
+            imageInfo->unused_c != int(width * height * (rgba8 ? 4 : 2)))
+        {
+            return ZUN_ERROR;
+        }
+        textures[textureIdx] = g_Supervisor.gfxDevice->CreateTexture();
+        g_Supervisor.gfxDevice->BindTexture(textures[textureIdx]);
+        g_Supervisor.gfxDevice->SetTextureImage(width, height, PIXEL_RGBA,
+            rgba8 ? PIXEL_TILED_RGBA8 : format == 0x8003 ? PIXEL_TILED_RGB565 : PIXEL_TILED_RGBA4, imageInfo->data);
+        textureWidths[textureIdx] = width;
+        textureHeights[textureIdx] = height;
+        texturePitches[textureIdx] = width * (rgba8 ? 4 : 2);
+        return ZUN_SUCCESS;
+    }
+    return ZUN_ERROR;
+#else
+    SDL_Surface *surface;
     u32 bpp = g_TextureBytesPerPixel[imageInfo->format];
     u32 depth = bpp * 8;
     u32 pitch = imageInfo->width * bpp;
@@ -204,8 +236,16 @@ ZunResult AnmManager::LoadTextureEmbedded(u32 textureIdx, ZunImageInfoEmbedded *
     g_Supervisor.gfxDevice->SetTextureImage(converted->w, converted->h, PIXEL_RGBA,
                                             PIXEL_UNSIGNED_BYTE, converted->pixels);
 
-    this->imageDataArray[textureIdx] = malloc(converted->pitch * converted->h);
-    memcpy(this->imageDataArray[textureIdx], converted->pixels, converted->pitch * converted->h);
+    {
+        const size_t size = converted->pitch * converted->h;
+        this->imageDataArray[textureIdx] = malloc(size);
+        if (!this->imageDataArray[textureIdx])
+        {
+            SDL_DestroySurface(converted);
+            return ZUN_ERROR;
+        }
+        memcpy(this->imageDataArray[textureIdx], converted->pixels, size);
+    }
 
     textureWidths[textureIdx] = converted->w;
     textureHeights[textureIdx] = converted->h;
@@ -213,6 +253,7 @@ ZunResult AnmManager::LoadTextureEmbedded(u32 textureIdx, ZunImageInfoEmbedded *
 
     SDL_DestroySurface(converted);
     return ZUN_SUCCESS;
+#endif
 }
 
 ZunResult AnmManager::LoadTextureAlphaChannel(i32 textureIdx, const char *texturePath)
@@ -302,6 +343,12 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
     AnmRawEntry *entry;
 
     entry = (AnmRawEntry *)FileSystem::OpenFile(path, 0);
+#ifdef __3DS__
+    // Entries borrow the decoded archive only during upload. Each entry keeps
+    // its scripts and sprite table, excluding the trailing texture payload.
+    std::unique_ptr<void, decltype(&free)> archive(entry, free);
+    const u32 archiveSize = g_LastFileSize;
+#endif
     ownsMemory = 1;
     i32 startIdx = anmIdx;
     if (!entry)
@@ -311,7 +358,23 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
     }
     while (true)
     {
+#ifdef __3DS__
+        const size_t offset = reinterpret_cast<u8 *>(entry) - static_cast<u8 *>(archive.get());
+        const size_t size = entry->nextOffset ? entry->nextOffset : archiveSize - offset;
+        const size_t metadata = entry->hasData ? entry->textureOffset : size;
+        if (metadata < sizeof(AnmRawEntry) || metadata > size || size > archiveSize - offset)
+            return ZUN_ERROR;
+        auto *copy = static_cast<AnmRawEntry *>(malloc(metadata));
+        if (!copy)
+            return ZUN_ERROR;
+        memcpy(copy, entry, metadata);
+        auto *image = reinterpret_cast<ZunImageInfoEmbedded *>(reinterpret_cast<u8 *>(entry) + metadata);
+        res = LoadAnm(anmIdx, copy, spriteIdxOffset, 1, image);
+        if (res < 0)
+            free(copy);
+#else
         res = LoadAnm(anmIdx, entry, spriteIdxOffset, ownsMemory);
+#endif
         if (res < 0)
         {
             this->anmFiles[startIdx].childCount = anmIdx - startIdx;
@@ -329,7 +392,8 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
     }
 }
 
-i32 AnmManager::LoadAnm(i32 textureIdx, AnmRawEntry *rawEntry, i32 spriteIdxOffset, u32 ownsMemory)
+i32 AnmManager::LoadAnm(i32 textureIdx, AnmRawEntry *rawEntry, i32 spriteIdxOffset, u32 ownsMemory,
+                        ZunImageInfoEmbedded *image)
 {
     char *name;
     AnmRawSprite *rawSprite;
@@ -389,7 +453,7 @@ i32 AnmManager::LoadAnm(i32 textureIdx, AnmRawEntry *rawEntry, i32 spriteIdxOffs
     else
     {
         if (LoadTextureEmbedded(data->textureIdx,
-                                (ZunImageInfoEmbedded *)((u8 *)data + data->textureOffset)) !=
+                                image ? image : (ZunImageInfoEmbedded *)((u8 *)data + data->textureOffset)) !=
             ZUN_SUCCESS)
         {
             g_GameErrorContext.Fatal(
@@ -714,6 +778,21 @@ ZunResult AnmManager::DrawInner(AnmVm *vm, u32 drawFlags)
         vm->sprite->uvStart.y + drawUv.y;
     g_QuadVertices[2].textureUV.y = g_QuadVertices[3].textureUV.y = vm->sprite->uvEnd.y + drawUv.y;
 
+#ifdef __3DS__
+    // Keep the bilinear footprint within each animation cell, including flipped frames.
+    if (vm->sprite->sourceFileIndex == ANM_FILE_PLAYER && !drawUv.x && !drawUv.y)
+    {
+        const float du = .5f / vm->sprite->textureWidth;
+        const float dv = .5f / vm->sprite->textureHeight;
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            auto &uv = g_QuadVertices[corner].textureUV;
+            uv.x += (corner & 1) ? -du : du;
+            uv.y += (corner & 2) ? -dv : dv;
+        }
+    }
+#endif
+
     triangleX1 = std::max(g_QuadVertices[0].pos.x, g_QuadVertices[1].pos.x);
     triangleX1 = std::max(g_QuadVertices[2].pos.x, triangleX1);
     triangleX1 = std::max(g_QuadVertices[3].pos.x, triangleX1);
@@ -774,8 +853,10 @@ ZunResult AnmManager::DrawInner(AnmVm *vm, u32 drawFlags)
 void AnmManager::ResetVertexBuffer()
 {
     this->spritesToDraw = 0;
+#ifndef __3DS__
     this->vertexBufferCurPtr = this->spriteVertexBuffer;
     this->vertexBufferStartPtr = this->vertexBufferCurPtr;
+#endif
 }
 
 void AnmManager::Flush()
@@ -789,16 +870,24 @@ void AnmManager::Flush()
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
 
+#ifdef __3DS__
+    g_Supervisor.gfxDevice->DrawQuads(this->spritesToDraw);
+#else
     g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLES, this->spritesToDraw << 1,
                                             this->vertexBufferStartPtr,
                                             sizeof(VertexTex1DiffuseXyzrhw));
     this->vertexBufferStartPtr = this->vertexBufferCurPtr;
+#endif
     this->spritesToDraw = 0;
     this->flushesThisFrame++;
 }
 
 ZunResult AnmManager::PushSprite(VertexTex1DiffuseXyzrhw *spriteVertex)
 {
+#ifdef __3DS__
+    if (!g_Supervisor.gfxDevice->PushQuad(spriteVertex))
+        return ZUN_ERROR;
+#else
     this->vertexBufferCurPtr[0] = spriteVertex[0];
     this->vertexBufferCurPtr[1] = spriteVertex[1];
     this->vertexBufferCurPtr[2] = spriteVertex[2];
@@ -807,11 +896,12 @@ ZunResult AnmManager::PushSprite(VertexTex1DiffuseXyzrhw *spriteVertex)
     this->vertexBufferCurPtr[5] = spriteVertex[3];
 
     this->vertexBufferCurPtr = this->vertexBufferCurPtr + 6;
+#endif
     this->spritesToDraw++;
     return ZUN_SUCCESS;
 }
 
-ZunResult AnmManager::DrawNoRotation(AnmVm *vm)
+ZunResult AnmManager::DrawNoRotation(AnmVm *vm, bool snapToPixel)
 {
     f32 centerY;
     f32 centerX;
@@ -861,7 +951,7 @@ ZunResult AnmManager::DrawNoRotation(AnmVm *vm)
     g_QuadVertices[0].pos.z = g_QuadVertices[1].pos.z = g_QuadVertices[2].pos.z =
         g_QuadVertices[3].pos.z = vm->pos.z;
 
-    return DrawInner(vm, 1);
+    return DrawInner(vm, snapToPixel ? 1 : 0);
 }
 
 void AnmManager::TranslateRotation(VertexTex1DiffuseXyzrhw *vertex, f32 width, f32 height, f32 sine,
@@ -2171,17 +2261,43 @@ void AnmManager::DrawStringFormat2(AnmVm *vm, u32 textColor, u32 outlineType, co
 
 ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
 {
-    if (this->surfaces[surfaceIdx])
+    if (this->surfaceTextures[surfaceIdx].id || this->surfaces[surfaceIdx])
     {
         ReleaseSurface(surfaceIdx);
     }
-    u8 *data = FileSystem::OpenFile(path, 0);
+#ifdef __3DS__
+    if (!strcmp(path, "data/title/title00.jpg"))
+        path = TH07_ASSET_ROOT "title-wide.tex";
+    else if (!strcmp(path, "data/title/phantasm.jpg"))
+        path = TH07_LOCALIZED("phantasm-wide.tex");
+    else if (!strcmp(path, "data/result/result.jpg") || !strcmp(path, "data/result/music.jpg"))
+        path = TH07_ASSET_ROOT "result-wide.tex";
+#endif
+    const bool external = std::strncmp(path, "romfs:/", 7) == 0 || std::strncmp(path, "sdmc:/", 6) == 0;
+    u8 *data = FileSystem::OpenFile(path, external);
     if (!data)
     {
         g_GameErrorContext.Fatal("%sが読み込めないです。\n", path);
         return ZUN_ERROR;
     }
 
+#ifdef __3DS__
+    std::unique_ptr<u8, decltype(&free)> pixels(data, free);
+    if (g_LastFileSize < 8 || memcmp(data, "GPU1", 4))
+        return ZUN_ERROR;
+    u16 width, height;
+    memcpy(&width, data + 4, 2);
+    memcpy(&height, data + 6, 2);
+    if (!width || !height || width > 1024 || height > 1024 ||
+        g_LastFileSize != 8 + 4 * std::max<u32>(8, std::bit_ceil<u32>(width)) *
+                                  std::max<u32>(8, std::bit_ceil<u32>(height)))
+        return ZUN_ERROR;
+    surfaceSourceInfo[surfaceIdx].width = width;
+    surfaceSourceInfo[surfaceIdx].height = height;
+    surfaceTextures[surfaceIdx] = g_Supervisor.gfxDevice->CreateTexture();
+    g_Supervisor.gfxDevice->BindTexture(surfaceTextures[surfaceIdx]);
+    g_Supervisor.gfxDevice->SetTextureImage(width, height, PIXEL_RGBA, PIXEL_TILED_RGBA8, data + 8);
+#else
     SDL_IOStream *rw = SDL_IOFromMem(data, g_LastFileSize);
     SDL_Surface *surf = IMG_Load_IO(rw, 1);
     free(data);
@@ -2208,6 +2324,7 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
     g_Supervisor.gfxDevice->SetTextureImage(
         this->surfacesBis[surfaceIdx]->w, this->surfacesBis[surfaceIdx]->h, PIXEL_RGBA,
         PIXEL_UNSIGNED_BYTE, this->surfacesBis[surfaceIdx]->pixels);
+#endif
     return ZUN_SUCCESS;
 }
 
@@ -2232,12 +2349,11 @@ void AnmManager::ReleaseSurface(i32 surfaceIdx)
 
 void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 x, i32 y)
 {
-    if (!this->surfacesBis[surfaceIdx])
+    if (!this->surfaceTextures[surfaceIdx].id)
     {
         return;
     }
 
-    SDL_Surface *surf = this->surfacesBis[surfaceIdx];
 
     g_Supervisor.gfxDevice->BindTexture(this->surfaceTextures[surfaceIdx]);
 
@@ -2245,16 +2361,23 @@ void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 
     f32 width = (f32)this->surfaceSourceInfo[surfaceIdx].width;
     f32 height = (f32)this->surfaceSourceInfo[surfaceIdx].height;
 
+#ifdef __3DS__
+    if (width == 800 && height == 480)
+    {
+        static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->BeginWideMenu();
+        x -= 80;
+    }
+#endif
     vertices[0].pos = ZunVec3(x, y, 0.0f);
     vertices[1].pos = ZunVec3(x + width, y, 0.0f);
     vertices[2].pos = ZunVec3(x, y + height, 0.0f);
     vertices[3].pos = ZunVec3(x + width, y + height, 0.0f);
     vertices[0].w = vertices[1].w = vertices[2].w = vertices[3].w = 1.0f;
 
-    f32 u0 = (f32)left / surf->w;
-    f32 v0 = (f32)top / surf->h;
-    f32 u1 = (f32)this->surfaceSourceInfo[surfaceIdx].width / surf->w;
-    f32 v1 = (f32)this->surfaceSourceInfo[surfaceIdx].height / surf->h;
+    f32 u0 = (f32)left / this->surfaceSourceInfo[surfaceIdx].width;
+    f32 v0 = (f32)top / this->surfaceSourceInfo[surfaceIdx].height;
+    f32 u1 = 1.f;
+    f32 v1 = 1.f;
 
     vertices[0].textureUV = {u0, v0};
     vertices[1].textureUV = {u1, v0};
@@ -2278,13 +2401,11 @@ void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 
 void AnmManager::DrawEndingRect(i32 surfaceIdx, f32 rectX, f32 rectY, f32 rectLeft, f32 rectTop,
                                 i32 width, i32 height)
 {
-    if (!this->surfacesBis[surfaceIdx])
+    if (!this->surfaceTextures[surfaceIdx].id)
     {
         return;
     }
 
-    SDL_Surface *surf =
-        this->surfaces[surfaceIdx] ? this->surfaces[surfaceIdx] : this->surfacesBis[surfaceIdx];
 
     g_Supervisor.gfxDevice->BindTexture(this->surfaceTextures[surfaceIdx]);
 
@@ -2298,10 +2419,10 @@ void AnmManager::DrawEndingRect(i32 surfaceIdx, f32 rectX, f32 rectY, f32 rectLe
     vertices[3].pos = ZunVec3(rectX + drawWidth, rectY + drawHeight, 0.0f);
     vertices[0].w = vertices[1].w = vertices[2].w = vertices[3].w = 1.0f;
 
-    f32 u0 = rectLeft / surf->w;
-    f32 v0 = rectTop / surf->h;
-    f32 u1 = (rectLeft + width) / surf->w;
-    f32 v1 = (rectTop + height) / surf->h;
+    f32 u0 = rectLeft / this->surfaceSourceInfo[surfaceIdx].width;
+    f32 v0 = rectTop / this->surfaceSourceInfo[surfaceIdx].height;
+    f32 u1 = (rectLeft + width) / this->surfaceSourceInfo[surfaceIdx].width;
+    f32 v1 = (rectTop + height) / this->surfaceSourceInfo[surfaceIdx].height;
 
     vertices[0].textureUV = {u0, v0};
     vertices[1].textureUV = {u1, v0};
@@ -2378,6 +2499,11 @@ void AnmManager::CopyTexture(i32 dstIdx, i32 srcIdx, SDL_Rect *dstRect, SDL_Rect
 
     this->Flush();
 
+#ifdef __3DS__
+    static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->CopyName(
+        textures[dstIdx], textures[srcIdx], *dstRect, *srcRect);
+    return;
+#endif
     u8 *dstPixels = (u8 *)this->imageDataArray[dstIdx];
     u8 *srcPixels = (u8 *)this->imageDataArray[srcIdx];
 

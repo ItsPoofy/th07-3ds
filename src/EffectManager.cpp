@@ -721,6 +721,14 @@ u32 EffectManager::OnDraw(EffectManager *arg)
         Effect *effect = layerHead->next;
         while (effect)
         {
+#ifdef __3DS__
+            // The 3DS overlay replaces the player's focus sprite, not its simulation.
+            if (effect == &g_EffectManager.effects[MAX_NORMAL_EFFECTS + 2] && effect->effectId == 24)
+            {
+                effect = effect->next;
+                continue;
+            }
+#endif
             active[count++] = effect;
             effect = effect->next;
         }

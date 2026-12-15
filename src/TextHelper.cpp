@@ -1,3 +1,6 @@
+#ifdef __3DS__
+#include "ctr/AssetRoot.hpp"
+#endif
 #include "TextHelper.hpp"
 
 #include <SDL3/SDL_surface.h>
@@ -216,7 +219,13 @@ ZunResult TextHelper::CreateTextBuffer()
         return ZUN_ERROR;
     }
 
-    g_Font = TTF_OpenFont(FileSystem::GetBasePath("msgothic.ttc").c_str(), 10);
+    g_Font = TTF_OpenFont(
+#ifdef __3DS__
+    TH07_ASSET_ROOT "dialogue.ttc"
+#else
+    FileSystem::GetBasePath("msgothic.ttc").c_str()
+#endif
+, 10);
     if (!g_Font)
     {
         g_GameErrorContext.Log("TTF_OpenFont fail : %s\n", SDL_GetError());
@@ -289,6 +298,17 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
         return;
     }
 
+#ifdef __3DS__
+    if (Ctr::settings.english && g_Supervisor.curState == SUPERVISOR_STATE_ENDING &&
+        textSurf->w > dWidth - 4)
+    {
+        auto *scaled = SDL_ScaleSurface(textSurf, dWidth - 4, textSurf->h, SDL_SCALEMODE_LINEAR);
+        SDL_DestroySurface(textSurf);
+        if (!scaled)
+            return;
+        textSurf = scaled;
+    }
+#endif
     TextHelper textHelper;
     textHelper.AllocateBuffer(dWidth, dHeight);
 

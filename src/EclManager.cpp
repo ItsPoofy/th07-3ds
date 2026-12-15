@@ -1,3 +1,9 @@
+#ifdef __3DS__
+#include "ctr/Training.hpp"
+#endif
+#ifdef __3DS__
+#include "ctr/GameplayHud.hpp"
+#endif
 #include "EclManager.hpp"
 
 #include <cstdio>
@@ -69,6 +75,15 @@ ZunResult EclManager::Load(const char *path)
         return ZUN_ERROR;
     }
 
+#ifdef __3DS__
+    if (!Ctr::Training::Prepare(this->eclFile, g_LastFileSize))
+    {
+        g_GameErrorContext.Log("Unsupported practice script %s", path);
+        free(this->eclFile);
+        this->eclFile = nullptr;
+        return ZUN_ERROR;
+    }
+#endif
     for (i = 0; i < ARRAY_SIZE_SIGNED(this->timelinePtr); i++)
     {
         this->timelinePtr[i] = (EclTimelineInstr *)((uintptr_t)this->eclFile->timelineOffsets[i] +
@@ -143,7 +158,11 @@ i32 EclManager::GetVarValue(Enemy *enemy, i32 eclVar)
     case ECL_VAR_LIFE:
         return enemy->life;
     case ECL_VAR_PLAYER_SHOTTYPE:
+#ifdef __3DS__
+        return Ctr::Training::Shot(g_GameManager.shotTypeAndCharacter);
+#else
         return g_GameManager.shotTypeAndCharacter;
+#endif
     case ECL_VAR_LOCAL_FLOAT2_1:
         return enemy->currentContext.eclContextArgs.floatVars2[0];
     case ECL_VAR_LOCAL_FLOAT2_2:
@@ -352,7 +371,11 @@ f32 EclManager::GetFloatVarValue(Enemy *enemy, f32 eclVar)
     case ECL_VAR_LIFE:
         return (f32)enemy->life;
     case ECL_VAR_PLAYER_SHOTTYPE:
+#ifdef __3DS__
+        return (f32)Ctr::Training::Shot(g_GameManager.shotTypeAndCharacter);
+#else
         return (f32)g_GameManager.shotTypeAndCharacter;
+#endif
     case ECL_VAR_ITEMDROP:
         return (f32)enemy->itemDrop;
     case ECL_VAR_SCORE:
@@ -645,7 +668,7 @@ void EclManager::BeginSpellcard(Enemy *enemy, EclRawInstr *instr)
     {
         spellcardName[i] = (u8)spellcardName[i] ^ 0xaa;
     }
-    g_Gui.ShowSpellcard(instr->args[0].s[0], spellcardName);
+    g_Gui.ShowSpellcard(instr->args[0].s[0], spellcardName, instr->args[0].us[1]);
     g_BulletManager.RemoveAllBullets(ITEM_STATE_AUTOCOLLECT);
     g_Stage.spellCardState = SPELLCARD_STATE_STARTING;
     g_Stage.ticksSinceSpellcardStarted = 0;
@@ -658,6 +681,9 @@ void EclManager::BeginSpellcard(Enemy *enemy, EclRawInstr *instr)
     g_EnemyManager.spellcardInfo.isActive = 1;
     g_EnemyManager.spellcardInfo.isCapturing = 1;
     g_EnemyManager.spellcardInfo.spellcardIdx = instr->args[0].us[1];
+#ifdef __3DS__
+    Ctr::Training::RecordSpell(g_EnemyManager.spellcardInfo.spellcardIdx);
+#endif
     g_EnemyManager.spellcardInfo.captureScore =
         g_SpellcardScore[g_EnemyManager.spellcardInfo.spellcardIdx];
     g_EnemyManager.spellcardInfo.grazeBonusScore = 0;
@@ -806,6 +832,9 @@ void EclManager::EndSpellcard()
                 g_GameManager.globals->spellCardsCaptured++;
             }
         }
+#ifdef __3DS__
+        Ctr::Hud::EndSpell();
+#endif
         g_EnemyManager.spellcardInfo.isActive = 0;
         for (j = 0; j < ARRAY_SIZE_SIGNED(g_EnemyManager.bosses); j++)
         {

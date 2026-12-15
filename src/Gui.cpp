@@ -1,3 +1,14 @@
+#ifdef __3DS__
+#include "ctr/Training.hpp"
+#endif
+#ifdef __3DS__
+#include "ctr/GameplayHud.hpp"
+#include "ctr/AssetRoot.hpp"
+#include "ctr/Renderer.hpp"
+#include <algorithm>
+#include <vector>
+#include "ctr/Menu.hpp"
+#endif
 #include "Gui.hpp"
 
 #include <cstdio>
@@ -93,8 +104,50 @@ void Gui::ShowSpellcardBonus(i32 fmtArg)
     g_Supervisor.renderSkipFrames = 2;
 }
 
+void Gui::PrepareBoss()
+{
+    switch (g_GameManager.currentStage)
+    {
+    case STAGE1:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_LETTY_BOSS_ST1);
+        break;
+    case STAGE2:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_CHEN_BOSS_ST2);
+        break;
+    case STAGE3:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_ALICE_BOSS_ST3);
+        break;
+    case STAGE4:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_PRISMRIVER_BOSS_ST4);
+        break;
+    case STAGE5:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_YOUMU_BOSS_ST5);
+        break;
+    case STAGE6:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_YUYUKO_BOSS_ST6);
+        g_Stage.spellcardVmsIdx = 2;
+        g_BulletManager.itemType = ITEM_STAR;
+        break;
+    case EXTRASTAGE:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_RAN_BOSS_EX);
+        g_Stage.spellcardVmsIdx = 1;
+        g_Stage.numSpellcardVms = 2;
+        g_BulletManager.itemType = ITEM_STAR;
+        break;
+    case PHANTASMSTAGE:
+        Gui::CopyEnemyNameTexture(ENEMY_NAME_YUKARI_BOSS_PH);
+        g_Stage.spellcardVmsIdx = 2;
+        g_BulletManager.itemType = ITEM_STAR;
+    }
+}
+
 void Gui::CopyEnemyNameTexture(i32 spriteIdx)
 {
+#ifdef __3DS__
+    Ctr::Hud::SetEnemy(spriteIdx);
+    if (Ctr::settings.mode != Ctr::Original)
+        return;
+#endif
     SDL_Rect dstRect;
     SDL_Rect enemyNameRect;
 
@@ -125,8 +178,15 @@ u32 Gui::OnUpdate(Gui *arg)
     }
     arg->UpdateGui();
     arg->impl->RunMsg();
+#ifdef __3DS__
+    Ctr::Hud::Update();
+#endif
     arg->frameCounter = arg->frameCounter + 1;
-    if (g_GameManager.currentStage == STAGE6 && arg->frameCounter == 300)
+    if (g_GameManager.currentStage == STAGE6 && arg->frameCounter == 300
+#ifdef __3DS__
+        && !Ctr::Training::BossMusic()
+#endif
+    )
     {
         g_Supervisor.PlayLoadedAudio(0);
     }
@@ -313,7 +373,37 @@ u32 Gui::OnDraw(Gui *arg)
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
-void Gui::ShowBombNamePortrait(i32 sprite, const char *name)
+#ifdef __3DS__
+static bool ShowEnglishSpell(AnmVm &line, int index, float &barLength)
+{
+    if (!Ctr::settings.english || !line.sprite)
+        return false;
+
+    FILE *file = fopen(TH07_ASSET_ROOT "en/spells.bin", "rb");
+    if (!file)
+        return false;
+    static struct
+    {
+        u32 width;
+        u32 pixels[16 * 320];
+    } strip;
+    const bool loaded = !fseek(file, index * sizeof(strip), SEEK_SET) &&
+                        fread(&strip, sizeof(strip), 1, file) == 1;
+    fclose(file);
+    if (!loaded)
+        return false;
+
+    auto *device = static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice);
+    device->BindTexture(g_AnmManager->textures[line.sprite->sourceFileIndex]);
+    if (!device->UploadDialogue(int(line.sprite->startPixelInclusive.y), strip.pixels))
+        return false;
+    line.visible = 1;
+    barLength = strip.width + 16.f;
+    return true;
+}
+#endif
+
+void Gui::ShowBombNamePortrait(i32 sprite, const char *name, int bomb)
 {
     g_AnmManager->SetAnmIdxAndExecuteScript(&this->impl->bombSpellcardPortrait,
                                             ANM_SCRIPT_FACE_SPELLCARD_PORTRAIT);
@@ -328,14 +418,19 @@ void Gui::ShowBombNamePortrait(i32 sprite, const char *name)
                                   ANM_SPRITE_FACE_SPELLCARD_DECOR);
     g_AnmManager->SetAnmIdxAndExecuteScript(&this->impl->bombSpellcardName,
                                             ANM_SCRIPT_TEXT_SPELLCARD_NAME);
-    AnmManager::DrawVmTextFmt(g_AnmManager, &this->impl->bombSpellcardName, 0xf0f0ff, 0, name);
-    this->bombNameBarLength = (f32)(u32)(strlen(name) * 15) / 2.0f + 16.0f;
+#ifdef __3DS__
+    if (!ShowEnglishSpell(this->impl->bombSpellcardName, 141 + bomb, this->bombNameBarLength))
+#endif
+    {
+        AnmManager::DrawVmTextFmt(g_AnmManager, &this->impl->bombSpellcardName, 0xf0f0ff, 0, name);
+        this->bombNameBarLength = (f32)(u32)(strlen(name) * 15) / 2.0f + 16.0f;
+    }
     this->impl->bombSpellcardNameBg.SetInterrupt(1);
     g_SoundPlayer.PlaySoundByIdx(SOUND_BOMB, 0);
     g_Supervisor.renderSkipFrames = 2;
 }
 
-void Gui::ShowSpellcard(i32 spellcardSprite, const char *spellcardName)
+void Gui::ShowSpellcard(i32 spellcardSprite, const char *spellcardName, int card)
 {
     if (spellcardSprite >= 0)
     {
@@ -370,8 +465,13 @@ void Gui::ShowSpellcard(i32 spellcardSprite, const char *spellcardName)
                                   ANM_SPRITE_FACE_SPELLCARD_DECOR);
     g_AnmManager->SetAnmIdxAndExecuteScript(&this->impl->enemySpellcardName,
                                             ANM_SCRIPT_TEXT_ENEMY_SPELLCARD_NAME);
-    g_AnmManager->DrawStringFormat(&this->impl->enemySpellcardName, 0xfff0f0, 0, spellcardName);
-    this->spellcardBarLength = (f32)(u32)(strlen(spellcardName) * 15) / 2.0f + 16.0f;
+#ifdef __3DS__
+    if (!ShowEnglishSpell(this->impl->enemySpellcardName, card, this->spellcardBarLength))
+#endif
+    {
+        g_AnmManager->DrawStringFormat(&this->impl->enemySpellcardName, 0xfff0f0, 0, spellcardName);
+        this->spellcardBarLength = (f32)(u32)(strlen(spellcardName) * 15) / 2.0f + 16.0f;
+    }
     this->impl->enemySpellcardNameBg.SetInterrupt(1);
     this->impl->spellcardBonusIndicator.SetInterrupt(1);
     g_SoundPlayer.PlaySoundByIdx(SOUND_BOMB, 0);
@@ -672,6 +772,53 @@ ZunResult Gui::ActualAddedCallback()
     return ZUN_SUCCESS;
 }
 
+#ifdef __3DS__
+namespace
+{
+struct DialogueStrip
+{
+    u32 offset;
+    u32 pixels[16 * 320];
+};
+static_assert(sizeof(DialogueStrip) == 20484);
+std::vector<DialogueStrip> dialogueStrips;
+
+void LoadDialogueStrips(int stage)
+{
+    char path[128];
+    snprintf(path, sizeof(path), TH07_LOCALIZED("msg%d.bin"), stage);
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return;
+    fseek(file, 0, SEEK_END);
+    const long bytes = ftell(file);
+    rewind(file);
+    if (bytes > 0 && bytes % sizeof(DialogueStrip) == 0 && bytes / sizeof(DialogueStrip) <= 256)
+    {
+        dialogueStrips.resize(bytes / sizeof(DialogueStrip));
+        if (fread(dialogueStrips.data(), 1, bytes, file) != size_t(bytes))
+            dialogueStrips.clear();
+    }
+    fclose(file);
+}
+
+bool ShowDialogueStrip(GuiMsgVm &msg, AnmVm &line)
+{
+    const u32 offset = reinterpret_cast<u8 *>(msg.curInstr) - reinterpret_cast<u8 *>(msg.msgFile);
+    const auto strip = std::lower_bound(dialogueStrips.begin(), dialogueStrips.end(), offset,
+        [](const DialogueStrip &row, u32 key) { return row.offset < key; });
+    if (strip == dialogueStrips.end() || strip->offset != offset || !line.sprite)
+        return false;
+    auto *device = static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice);
+    device->BindTexture(g_AnmManager->textures[line.sprite->sourceFileIndex]);
+    if (!device->UploadDialogue(int(line.sprite->startPixelInclusive.y), strip->pixels))
+        return false;
+    line.visible = 1;
+    return true;
+}
+}
+#endif
+
 ZunResult Gui::LoadMsg(const char *filename)
 {
     FreeMsgFile();
@@ -682,6 +829,9 @@ ZunResult Gui::LoadMsg(const char *filename)
         return ZUN_ERROR;
     }
 
+#ifdef __3DS__
+    LoadDialogueStrips(g_GameManager.currentStage);
+#endif
     this->impl->msg.currentMsgIdx = -1;
     this->impl->msg.curInstr = NULL;
 
@@ -690,6 +840,9 @@ ZunResult Gui::LoadMsg(const char *filename)
 
 void Gui::FreeMsgFile()
 {
+#ifdef __3DS__
+    std::vector<DialogueStrip>().swap(dialogueStrips);
+#endif
     SAFE_FREE(this->impl->msg.msgFile);
 }
 
@@ -725,39 +878,7 @@ void GuiImpl::MsgRead(i32 msgIdx)
     g_ItemManager.RemoveAllItems();
     if (msgIdx % 10 == 0)
     {
-        switch (g_GameManager.currentStage)
-        {
-        case STAGE1:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_LETTY_BOSS_ST1);
-            break;
-        case STAGE2:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_CHEN_BOSS_ST2);
-            break;
-        case STAGE3:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_ALICE_BOSS_ST3);
-            break;
-        case STAGE4:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_PRISMRIVER_BOSS_ST4);
-            break;
-        case STAGE5:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_YOUMU_BOSS_ST5);
-            break;
-        case STAGE6:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_YUYUKO_BOSS_ST6);
-            g_Stage.spellcardVmsIdx = 2;
-            g_BulletManager.itemType = ITEM_STAR;
-            break;
-        case EXTRASTAGE:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_RAN_BOSS_EX);
-            g_Stage.spellcardVmsIdx = 1;
-            g_Stage.numSpellcardVms = 2;
-            g_BulletManager.itemType = ITEM_STAR;
-            break;
-        case PHANTASMSTAGE:
-            Gui::CopyEnemyNameTexture(ENEMY_NAME_YUKARI_BOSS_PH);
-            g_Stage.spellcardVmsIdx = 2;
-            g_BulletManager.itemType = ITEM_STAR;
-        }
+        Gui::PrepareBoss();
     }
 }
 
@@ -833,9 +954,14 @@ ZunResult GuiImpl::RunMsg()
             args = &this->msg.curInstr->args;
             if (args->dialogue.textLine == 0 && this->msg.dialogueLines[1].anmFileIdx >= 0)
             {
+#ifdef __3DS__
+                this->msg.dialogueLines[1].SetInvisible();
+                this->msg.dialogueLines[1].currentInstruction = nullptr;
+#else
                 AnmManager::DrawVmTextFmt(g_AnmManager, this->msg.dialogueLines + 1,
                                           this->msg.textColorsA[args->dialogue.textColor],
                                           this->msg.textColorsB[args->dialogue.textColor], " ");
+#endif
             }
             g_AnmManager->SetAnmIdxAndExecuteScript(
                 &this->msg.dialogueLines[args->dialogue.textLine],
@@ -843,10 +969,15 @@ ZunResult GuiImpl::RunMsg()
             this->msg.dialogueLines[args->dialogue.textLine].fontHeight = (u8)this->msg.fontSize;
             this->msg.dialogueLines[args->dialogue.textLine].fontWidth =
                 this->msg.dialogueLines[args->dialogue.textLine].fontHeight;
-            AnmManager::DrawVmTextFmt(
-                g_AnmManager, &this->msg.dialogueLines[args->dialogue.textLine],
-                this->msg.textColorsA[args->dialogue.textColor],
-                this->msg.textColorsB[args->dialogue.textColor], args->dialogue.text);
+#ifdef __3DS__
+            if (!ShowDialogueStrip(this->msg, this->msg.dialogueLines[args->dialogue.textLine]))
+#endif
+            {
+                AnmManager::DrawVmTextFmt(
+                    g_AnmManager, &this->msg.dialogueLines[args->dialogue.textLine],
+                    this->msg.textColorsA[args->dialogue.textColor],
+                    this->msg.textColorsB[args->dialogue.textColor], args->dialogue.text);
+            }
             this->msg.framesElapsedDuringPause = 0;
             break;
         case MSG_PAUSE:
@@ -868,6 +999,9 @@ ZunResult GuiImpl::RunMsg()
             args = &this->msg.curInstr->args;
             if (args->msgSwitch.unkIdx < 2)
             {
+#ifdef __3DS__
+                Ctr::Hud::PortraitInterrupt(args->msgSwitch.unkIdx, args->msgSwitch.interrupt);
+#endif
                 this->msg.portraits[args->msgSwitch.unkIdx].pendingInterrupt =
                     args->msgSwitch.interrupt;
             }
@@ -902,14 +1036,26 @@ ZunResult GuiImpl::RunMsg()
             }
             break;
         case MSG_TEXT_INTRODUCE:
+#ifdef __3DS__
+            if (Ctr::settings.mode == Ctr::TopOnly)
+            {
+                this->msg.framesElapsedDuringPause = 0;
+                break;
+            }
+#endif
             args = &this->msg.curInstr->args;
             g_AnmManager->SetAnmIdxAndExecuteScript(&this->msg.introLines[args->dialogue.textLine],
                                                     args->dialogue.textLine +
                                                         ANM_SCRIPT_TEXT_INTRO);
-            g_AnmManager->DrawStringFormat(this->msg.introLines + args->dialogue.textLine,
-                                           this->msg.textColorsA[args->dialogue.textColor],
-                                           this->msg.textColorsB[args->dialogue.textColor],
-                                           args->dialogue.text);
+#ifdef __3DS__
+            if (!ShowDialogueStrip(this->msg, this->msg.introLines[args->dialogue.textLine]))
+#endif
+            {
+                g_AnmManager->DrawStringFormat(this->msg.introLines + args->dialogue.textLine,
+                                               this->msg.textColorsA[args->dialogue.textColor],
+                                               this->msg.textColorsB[args->dialogue.textColor],
+                                               args->dialogue.text);
+            }
             this->msg.framesElapsedDuringPause = 0;
             break;
         case MSG_STAGERESULTS:
@@ -1031,7 +1177,14 @@ ZunResult GuiImpl::DrawDialogue()
     ZunVec3 oldPos;
     f32 height;
 
+#ifdef __3DS__
+    const bool topDialogue = Ctr::settings.mode == Ctr::TopOnly;
+    if (topDialogue && (this->finishedStage || !Ctr::Hud::DialogueOpacity()))
+        return ZUN_SUCCESS;
+    if (!topDialogue && this->msg.currentMsgIdx < 0)
+#else
     if (this->msg.currentMsgIdx < 0)
+#endif
     {
         return ZUN_ERROR;
     }
@@ -1061,13 +1214,29 @@ ZunResult GuiImpl::DrawDialogue()
     dialogueBg[0].diffuse.color = dialogueBg[1].diffuse.color = 0xd0000000;
     dialogueBg[2].diffuse.color = dialogueBg[3].diffuse.color = 0x90000000;
     dialogueBg[0].w = dialogueBg[1].w = dialogueBg[2].w = dialogueBg[3].w = 1.0f;
-    g_AnmManager->DrawInterpNoRotation(&this->msg.portraits[0]);
-    oldPos = this->msg.portraits[1].pos;
-    ZunVec3 drawPos =
-        this->msg.portraits[1].prevPos.Lerp(this->msg.portraits[1].pos, g_RenderAlpha);
-    this->msg.portraits[1].pos = drawPos + this->msg.portraits[1].offset;
-    g_AnmManager->DrawNoRotation(&this->msg.portraits[1]);
-    this->msg.portraits[1].pos = oldPos;
+#ifdef __3DS__
+    // Match TH06's 64-screen-pixel panel across the full 384px playfield.
+    constexpr float panelTop = 464.f - 64.f * 448.f / 240.f;
+    if (topDialogue)
+    {
+        const float opacity = Ctr::Hud::DialogueOpacity();
+        for (int i = 0; i < 4; ++i)
+        {
+            dialogueBg[i].pos = ZunVec3(i % 2 ? 416.f : 32.f, i < 2 ? panelTop : 464.f, 0);
+            dialogueBg[i].diffuse.bytes.a = (i < 2 ? 208 : 144) * opacity;
+        }
+    }
+    if (Ctr::settings.mode == Ctr::Original)
+#endif
+    {
+        g_AnmManager->DrawInterpNoRotation(&this->msg.portraits[0]);
+        oldPos = this->msg.portraits[1].pos;
+        ZunVec3 drawPos =
+            this->msg.portraits[1].prevPos.Lerp(this->msg.portraits[1].pos, g_RenderAlpha);
+        this->msg.portraits[1].pos = drawPos + this->msg.portraits[1].offset;
+        g_AnmManager->DrawNoRotation(&this->msg.portraits[1]);
+        this->msg.portraits[1].pos = oldPos;
+    }
     g_AnmManager->Flush();
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_DISABLE);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_DISABLE);
@@ -1075,6 +1244,10 @@ ZunResult GuiImpl::DrawDialogue()
     {
         g_Supervisor.gfxDevice->SetDepthMask(false);
     }
+#ifdef __3DS__
+    // A bomb can leave additive blending active, making black contribute nothing.
+    g_Supervisor.gfxDevice->SetBlendMode(BLEND_ALPHA, BLEND_ALPHA);
+#endif
     g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, dialogueBg,
                                             sizeof(VertexDiffuseXyzrhw));
     g_AnmManager->SetVertexShader(255);
@@ -1083,6 +1256,26 @@ ZunResult GuiImpl::DrawDialogue()
     g_AnmManager->SetZWriteDisable(255);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
+#ifdef __3DS__
+    if (topDialogue)
+    {
+        if (this->msg.currentMsgIdx >= 0)
+        {
+            for (int i = 0; i < 2; ++i)
+            {
+                auto line = this->msg.dialogueLines[i];
+                if (!line.visible || !line.sprite)
+                    continue;
+                line.pos = ZunVec3(48, panelTop + 12 + 28 * i, line.pos.z);
+                line.anchor = 3;
+                line.scale.x = line.prevScale.x = 352.f / 320;
+                line.scale.y = line.prevScale.y = 1.4f;
+                g_AnmManager->DrawNoRotation(&line);
+            }
+        }
+        return ZUN_SUCCESS;
+    }
+#endif
     g_AnmManager->DrawInterpNoRotation(&this->msg.dialogueLines[0]);
     g_AnmManager->DrawInterpNoRotation(&this->msg.dialogueLines[1]);
     g_AnmManager->DrawInterpNoRotation(&this->msg.introLines[0]);
@@ -1357,6 +1550,12 @@ void Gui::DrawGameScene()
     g_Supervisor.viewport.width = GAME_WINDOW_WIDTH;
     g_Supervisor.viewport.height = GAME_WINDOW_HEIGHT;
     g_Supervisor.gfxDevice->SetViewport(g_Supervisor.viewport);
+#ifdef __3DS__
+    if (Ctr::settings.mode != Ctr::Original)
+    {
+        return;
+    }
+#endif
     vm = &this->impl->vms0[12];
     if (g_Supervisor.cfg.redrawEveryFrame || vm->currentInstruction ||
         g_Supervisor.renderSkipFrames != 0)
@@ -1582,25 +1781,37 @@ void Gui::DrawStageElements()
     }
     if (this->impl->bombSpellcardPortrait.visible)
     {
-        g_AnmManager->DrawInterpNoRotation(&this->impl->bombSpellcardPortrait);
+#ifdef __3DS__
+        if (Ctr::settings.mode != Ctr::TopOnly)
+#endif
+        {
+            g_AnmManager->DrawInterpNoRotation(&this->impl->bombSpellcardPortrait);
+        }
         g_AnmManager->DrawInterpNoRotation(&this->impl->bombSpellcardDecorLeft);
         g_AnmManager->DrawInterp(&this->impl->bombSpellcardDecorRight);
     }
     if (this->impl->enemySpellcardPortrait.visible)
     {
-        oldPos = this->impl->enemySpellcardPortrait.pos;
-        ZunVec3 drawPos = this->impl->enemySpellcardPortrait.prevPos.Lerp(
-            this->impl->enemySpellcardPortrait.pos, g_RenderAlpha);
-        this->impl->enemySpellcardPortrait.pos =
-            drawPos + this->impl->enemySpellcardPortrait.offset;
-        g_AnmManager->DrawNoRotation(&this->impl->enemySpellcardPortrait);
-        this->impl->enemySpellcardPortrait.pos = oldPos;
+#ifdef __3DS__
+        if (Ctr::settings.mode != Ctr::TopOnly)
+#endif
+        {
+            oldPos = this->impl->enemySpellcardPortrait.pos;
+            ZunVec3 drawPos = this->impl->enemySpellcardPortrait.prevPos.Lerp(
+                this->impl->enemySpellcardPortrait.pos, g_RenderAlpha);
+            this->impl->enemySpellcardPortrait.pos =
+                drawPos + this->impl->enemySpellcardPortrait.offset;
+            g_AnmManager->DrawNoRotation(&this->impl->enemySpellcardPortrait);
+            this->impl->enemySpellcardPortrait.pos = oldPos;
+        }
         g_AnmManager->DrawInterpNoRotation(&this->impl->enemySpellcardDecorHorizontalUp);
         g_AnmManager->DrawInterp(&this->impl->enemySpellcardDecorHorizontalDown);
     }
     if (this->impl->bombSpellcardName.visible)
     {
+#ifndef __3DS__
         this->impl->bombSpellcardNameBg.pos = this->impl->bombSpellcardName.pos;
+#endif
         g_AnmManager->DrawInterpNoRotation(&this->impl->bombSpellcardNameBg);
         g_AnmManager->DrawInterp(&this->impl->bombSpellcardName);
     }
@@ -1697,62 +1908,74 @@ void Gui::DrawStageElements()
         utils::Lerp(this->prevBossHealthBarEased, this->bossHealthBarEased, g_RenderAlpha);
     if (this->impl->msg.currentMsgIdx < 0 && this->bossPresent + this->impl->bossHealthBarState > 0)
     {
-        healthBarRect.left = 64.0f;
-        healthBarRect.top = 19.0f;
-        healthBarRect.right = interpBossHealthBarEased * 320.0f + 64.0f;
-        healthBarRect.bottom = 23.0f;
-        color1 = interpBossHealthBarAlpha << 24 | 0xffffff;
-        color2 = interpBossHealthBarAlpha << 24 | 0x202060;
-        timerPos.x = 48.0f;
-        timerPos.y = 16.0f;
-        timerPos.z = 0.0f;
-        ScreenEffect::DrawColoredQuad(&healthBarRect, color1, color1, color2, color2);
-        for (j = 0; j < ARRAY_SIZE_SIGNED(this->bossHealth); j++)
+#ifdef __3DS__
+        if (!Ctr::settings.modern)
+#endif
         {
-            f32 interpBossHealthEased =
-                utils::Lerp(this->prevBossHealthEased[j], this->bossHealthEased[j], g_RenderAlpha);
-            if (this->bossHealth[j] == 0.0f)
-            {
-                continue;
-            }
-            if (interpBossHealthEased >= interpBossHealthBarEased)
-            {
-                continue;
-            }
-            segmentEndHealth = this->bossHealth[j];
-            if (interpBossHealthBarEased < segmentEndHealth)
-            {
-                segmentEndHealth = interpBossHealthBarEased;
-            }
-            healthBarRect.left = interpBossHealthEased * 320.0f + 64.0f;
+            healthBarRect.left = 64.0f;
             healthBarRect.top = 19.0f;
-            healthBarRect.right = segmentEndHealth * 320.0f + 64.0f;
+            healthBarRect.right = interpBossHealthBarEased * 320.0f + 64.0f;
             healthBarRect.bottom = 23.0f;
-            color1 = interpBossHealthBarAlpha << 24 | (this->bossColor[j] & 0xffffff);
-            color2 = interpBossHealthBarAlpha << 24 | ((i32)this->bossColor[j] >> 2 & 0x3f3f3fU);
+            color1 = interpBossHealthBarAlpha << 24 | 0xffffff;
+            color2 = interpBossHealthBarAlpha << 24 | 0x202060;
+            timerPos.x = 48.0f;
+            timerPos.y = 16.0f;
+            timerPos.z = 0.0f;
             ScreenEffect::DrawColoredQuad(&healthBarRect, color1, color1, color2, color2);
-        }
-        g_AnmManager->DrawInterpNoRotation(
-            &this->impl->vms0[11]); // what is responsible for drawing name
-        healthBarRect.left = 33.0f;
-        healthBarRect.top = 19.0f;
-        healthBarRect.right = healthBarRect.left + 3.0f;
-        healthBarRect.bottom = healthBarRect.top + 4.0f;
+            for (j = 0; j < ARRAY_SIZE_SIGNED(this->bossHealth); j++)
+            {
+                f32 interpBossHealthEased =
+                    utils::Lerp(this->prevBossHealthEased[j], this->bossHealthEased[j], g_RenderAlpha);
+                if (this->bossHealth[j] == 0.0f)
+                {
+                    continue;
+                }
+                if (interpBossHealthEased >= interpBossHealthBarEased)
+                {
+                    continue;
+                }
+                segmentEndHealth = this->bossHealth[j];
+                if (interpBossHealthBarEased < segmentEndHealth)
+                {
+                    segmentEndHealth = interpBossHealthBarEased;
+                }
+                healthBarRect.left = interpBossHealthEased * 320.0f + 64.0f;
+                healthBarRect.top = 19.0f;
+                healthBarRect.right = segmentEndHealth * 320.0f + 64.0f;
+                healthBarRect.bottom = 23.0f;
+                color1 = interpBossHealthBarAlpha << 24 | (this->bossColor[j] & 0xffffff);
+                color2 = interpBossHealthBarAlpha << 24 | ((i32)this->bossColor[j] >> 2 & 0x3f3f3fU);
+                ScreenEffect::DrawColoredQuad(&healthBarRect, color1, color1, color2, color2);
+            }
+            g_AnmManager->DrawInterpNoRotation(
+                &this->impl->vms0[11]); // what is responsible for drawing name
+            healthBarRect.left = 33.0f;
+            healthBarRect.top = 19.0f;
+            healthBarRect.right = healthBarRect.left + 3.0f;
+            healthBarRect.bottom = healthBarRect.top + 4.0f;
 
-        // secondsRemaining used as bossLifeMarkers here. its reused for its
-        // actual name later on
-        secondsRemaining = this->bossLifeMarkers;
-        markerGap = (this->bossLifeMarkers <= 5) + 1;
-        for (j = 0; j < secondsRemaining; j++)
-        {
-            healthBarRect.left = (f32)j * 26.0f / (f32)secondsRemaining + 35.0f;
-            healthBarRect.right =
-                (f32)(j + 1) * 26.0f / (f32)secondsRemaining + 35.0f - (f32)markerGap;
-            color1 = interpBossHealthBarAlpha << 24 | (0xffffff - j * 255 / 9);
-            color2 = interpBossHealthBarAlpha << 24 | 0x202020;
-            ScreenEffect::DrawColoredQuad(&healthBarRect, color1, color1, color2, color2);
+            // secondsRemaining used as bossLifeMarkers here. its reused for its
+            // actual name later on
+            secondsRemaining = this->bossLifeMarkers;
+            markerGap = (this->bossLifeMarkers <= 5) + 1;
+            for (j = 0; j < secondsRemaining; j++)
+            {
+                healthBarRect.left = (f32)j * 26.0f / (f32)secondsRemaining + 35.0f;
+                healthBarRect.right =
+                    (f32)(j + 1) * 26.0f / (f32)secondsRemaining + 35.0f - (f32)markerGap;
+                color1 = interpBossHealthBarAlpha << 24 | (0xffffff - j * 255 / 9);
+                color2 = interpBossHealthBarAlpha << 24 | 0x202020;
+                ScreenEffect::DrawColoredQuad(&healthBarRect, color1, color1, color2, color2);
+            }
         }
         timerPos = ZunVec3(384.0f, 16.0f, 0.0f);
+#ifdef __3DS__
+        if (Ctr::settings.modern)
+        {
+            const bool original = Ctr::settings.mode == Ctr::Original;
+            timerPos = ZunVec3(original ? 208.f : 209.f, Ctr::Hud::TimerCenterY() - 8, 0);
+        }
+#endif
         if (this->spellcardSecondsRemaining >= 20)
         {
             timeColor = g_SpellcardTimeColors[0];
@@ -1777,7 +2000,18 @@ void Gui::DrawStageElements()
         {
             g_SoundPlayer.PlaySoundByIdx(SOUND_LOW_SPELL_TIME_WARNING, 0);
         }
-        AsciiManager::AddFormatText(&g_AsciiManager, &timerPos, "%.2d", secondsRemaining);
+#ifdef __3DS__
+        if (Ctr::settings.modern && Ctr::settings.mode == Ctr::Original)
+        {
+            AsciiManager::AddFormatText(&g_AsciiManager, &timerPos, "%d", secondsRemaining / 10);
+            timerPos.x += 12;
+            AsciiManager::AddFormatText(&g_AsciiManager, &timerPos, "%d", secondsRemaining % 10);
+        }
+        else
+#endif
+        {
+            AsciiManager::AddFormatText(&g_AsciiManager, &timerPos, "%.2d", secondsRemaining);
+        }
         g_AsciiManager.color = 0xffffffff;
         this->lastSpellcardSecondsRemaining = this->spellcardSecondsRemaining;
     }

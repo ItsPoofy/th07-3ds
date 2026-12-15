@@ -11,7 +11,7 @@ resources/th07.exe
 reccmp-user.yml
 reccmp-build.yml
 reccmp-gui.yml
-scripts/__pycache__/
+__pycache__/
 compile_commands.json
 src/th07/i18n.hpp
 src/custom/i18n.hpp

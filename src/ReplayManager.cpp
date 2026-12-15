@@ -1,3 +1,6 @@
+#ifdef __3DS__
+#include "ctr/Menu.hpp"
+#endif
 #include "ReplayManager.hpp"
 
 #include "Chain.hpp"
@@ -17,6 +20,15 @@ ReplayManager *g_ReplayManager;
 
 u32 ReplayManager::OnUpdateRng(ReplayManager *arg)
 {
+#ifdef __3DS__
+    // This recording callback runs before the stage and player. Keep playback
+    // on its own input stream and record the resulting events after gameplay.
+    if (g_GameManager.notInMenu)
+    {
+        g_LastFrameGameInput = g_CurFrameGameInput;
+        g_CurFrameGameInput = g_CurFrameRawInput;
+    }
+#endif
     arg->replayEventFlags = 0;
     arg->rngSeed = g_Rng.seed;
     g_Rng.generationCount = 0;
@@ -38,8 +50,10 @@ u32 ReplayManager::OnUpdateRecord(ReplayManager *arg)
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     }
 
+#ifndef __3DS__
     g_LastFrameGameInput = g_CurFrameGameInput;
     g_CurFrameGameInput = g_CurFrameRawInput;
+#endif
     if (g_GameManager.defaultCfg->slowMode)
     {
         return CHAIN_CALLBACK_RESULT_CONTINUE;
@@ -54,7 +68,7 @@ u32 ReplayManager::OnUpdateRecord(ReplayManager *arg)
     {
         stage = 6; // EXTRASTAGE
     }
-    g_CurFrameGameInput = curInput = g_CurFrameRawInput;
+    curInput = g_CurFrameGameInput;
     arg->replayInputs++;
     arg->replayInputsByStage[stage] = arg->replayInputs + 1;
     arg->replayInputs->frameNum = curInput;
@@ -187,6 +201,9 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     replayData = arg->data->stageReplayData[i];
     fpsData = arg->data->stageFpsData[i];
 
+#ifdef __3DS__
+    replayData->unused_28 = Ctr::settings.autoCollect ? StageReplayData::AlwaysCollect : 0;
+#endif
     replayData->grazeInTotal = g_GameManager.globals->grazeInTotal;
     replayData->bombsRemaining = g_GameManager.globals->bombsRemaining;
     replayData->livesRemaining = g_GameManager.globals->livesRemaining;

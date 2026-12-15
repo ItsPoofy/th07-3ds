@@ -49,6 +49,11 @@ set(SOURCES
     src/sj2utf8/sj2utf8.cpp
     src/utils.cpp
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Nintendo3DS")
+    include(cmake/CTR.cmake)
+    return()
+endif()
+
 
 if(ANDROID)
     add_library(main SHARED ${SOURCES})

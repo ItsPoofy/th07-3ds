@@ -1,0 +1,20 @@
+#pragma once
+#include "inttypes.hpp"
+#include <citro2d.h>
+namespace Ctr
+{
+void Log(const char *message);
+bool LoadMenuArt();
+bool Initialize();
+bool Poll();
+bool FadePendingScene();
+bool FirstSceneFrame();
+void BeginMenuFade();
+void BeginTitleFade();
+void DrawCursor(float x, float y, float angle, float alpha);
+u16 Buttons();
+bool InitDisplay();
+void ShutdownDisplay();
+class Renderer;
+void Compose(C3D_Tex &scene, Renderer &renderer);
+} // namespace Ctr

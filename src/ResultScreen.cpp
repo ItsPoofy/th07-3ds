@@ -1,4 +1,10 @@
 #include "ResultScreen.hpp"
+#ifdef __3DS__
+#include "ctr/Records.hpp"
+#include "ctr/Renderer.hpp"
+#include "ctr/Menu.hpp"
+#include "ctr/Display.hpp"
+#endif
 
 #include <cstdio>
 #include <filesystem>
@@ -711,6 +717,11 @@ u32 ResultScreen::OnUpdate(ResultScreen *arg)
     AnmVm *vm;
     i32 vmIdx;
 
+#ifdef __3DS__
+    if (Ctr::Records::Active())
+        return Ctr::Records::Update() ? CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB
+                                      : CHAIN_CALLBACK_RESULT_CONTINUE;
+#endif
     arg->UpdatePrev();
 
     switch (arg->resultScreenState)
@@ -1069,6 +1080,54 @@ u32 ResultScreen::OnUpdate(ResultScreen *arg)
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
+#ifdef __3DS__
+namespace
+{
+SwkbdCallbackResult ValidateName(void *, const char **message, const char *text, size_t length)
+{
+    // Score and replay files store eight single-byte glyphs, not UTF-8 names.
+    for (size_t i = 0; i < length && text[i]; i++)
+        if (static_cast<unsigned char>(text[i]) < 32 || static_cast<unsigned char>(text[i]) > 126)
+        {
+            *message = "Use letters, numbers or standard symbols.";
+            return SWKBD_CALLBACK_CONTINUE;
+        }
+    return SWKBD_CALLBACK_OK;
+}
+}
+static bool InputName(char (&name)[9], const char *hint)
+{
+    char text[9]{};
+    std::memcpy(text, name, 8);
+    for (int i = 7; i >= 0 && text[i] == ' '; --i)
+        text[i] = 0;
+    SwkbdState keyboard;
+    swkbdInit(&keyboard, SWKBD_TYPE_WESTERN, 2, 8);
+    swkbdSetFeatures(&keyboard, SWKBD_DARKEN_TOP_SCREEN | SWKBD_DEFAULT_QWERTY);
+    swkbdSetHintText(&keyboard, hint);
+    swkbdSetInitialText(&keyboard, text);
+    swkbdSetButton(&keyboard, SWKBD_BUTTON_LEFT, "Cancel", false);
+    swkbdSetButton(&keyboard, SWKBD_BUTTON_RIGHT, "OK", true);
+    swkbdSetValidation(&keyboard, SWKBD_ANYTHING, SWKBD_FILTER_CALLBACK, 0);
+    swkbdSetFilterCallback(&keyboard, ValidateName, nullptr);
+    // Result input runs between the preceding swap and the next BeginFrame.
+    C3D_FrameSync();
+    const auto button = swkbdInputText(&keyboard, text, sizeof(text));
+    g_GameWindow.ResetAccumulator();
+    hidScanInput();
+    Ctr::ReadButtons(hidKeysHeld(), 0);
+    g_CurFrameRawInput = g_LastFrameRawInput = Ctr::Buttons();
+    g_CurFrameGameInput = g_LastFrameGameInput = g_CurFrameRawInput;
+    g_IsEighthFrameOfHeldInput = g_NumOfFramesInputsWereHeld = 0;
+    if (button != SWKBD_BUTTON_CONFIRM)
+        return false;
+    std::memset(name, ' ', 8);
+    std::memcpy(name, text, std::strlen(text));
+    name[8] = 0;
+    return true;
+}
+#endif
+
 ZunResult ResultScreen::HandleResultKeyboard()
 {
     i32 cursor2;
@@ -1111,7 +1170,7 @@ ZunResult ResultScreen::HandleResultKeyboard()
             this->curScore.stage = 99;
         }
         this->curScore.base.isPlayerScore = 1;
-        strcpy(this->curScore.name, this->lsnmHeader.name);
+        SDL_strlcpy(this->curScore.name, this->lsnmHeader.name, sizeof(this->curScore.name));
         GetDate(this->curScore.date);
         slowRateFactor =
             (g_Supervisor.framerateMultiplier / g_Supervisor.fpsAccumulator - 0.5f) * 2.0f;
@@ -1139,6 +1198,11 @@ ZunResult ResultScreen::HandleResultKeyboard()
     {
         return ZUN_SUCCESS;
     }
+#ifdef __3DS__
+    g_SoundPlayer.PlaySoundByIdx(InputName(this->curScore.name, "Score name (8 characters)")
+                                     ? SOUND_SELECT : SOUND_BACK, 0);
+    goto LAB_004470e9;
+#endif
     if (WAS_PRESSED_RAW_AND_IS_EIGHTH(TH_BUTTON_UP))
     {
     WEIRD_ASS_LOOP_WITH_GOTO:
@@ -1262,6 +1326,22 @@ void ResultScreen::GetDate(char *outDate)
     time(&seconds);
     timeinfo = localtime(&seconds);
     strftime(outDate, 6, "%m/%d", timeinfo);
+}
+
+static void SaveNamedReplay(ResultScreen &screen)
+{
+    char filename[32];
+    snprintf(filename, sizeof(filename), "th7_%.2d.rpy", screen.chosenReplayIdx + 1);
+    std::string replayPath = fs::path(FileSystem::GetPrefPath("replay")) / filename;
+    ReplayManager::SaveReplay(replayPath.c_str(), screen.replayName);
+    screen.frameTimer = 0;
+    screen.resultScreenState = RESULT_STATE_EXITING;
+    AnmVm *vm = screen.vms;
+    for (int i = 0; i < ARRAY_SIZE_SIGNED(screen.vms); i++, vm++)
+    {
+        vm->pendingInterrupt = 2;
+    }
+    strcpy(screen.lsnmHeader.name, screen.replayName);
 }
 
 ZunResult ResultScreen::HandleReplaySaveKeyboard()
@@ -1453,6 +1533,13 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
         {
             return ZUN_SUCCESS;
         }
+#ifdef __3DS__
+        if (!InputName(this->replayName, "Replay name (8 characters)"))
+            goto LAB_004473e3;
+        SaveNamedReplay(*this);
+        g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
+        break;
+#endif
         if (WAS_PRESSED_RAW_AND_IS_EIGHTH(TH_BUTTON_UP))
         {
         WEIRD_ASS_LOOP_WITH_GOTO:
@@ -1526,18 +1613,7 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
             }
             else
             {
-                char filename[32];
-                snprintf(filename, sizeof(filename), "th7_%.2d.rpy", this->chosenReplayIdx + 1);
-                std::string replayPath = fs::path(FileSystem::GetPrefPath("replay")) / filename;
-                ReplayManager::SaveReplay(replayPath.c_str(), this->replayName);
-                this->frameTimer = 0;
-                this->resultScreenState = RESULT_STATE_EXITING;
-                vm = this->vms;
-                for (i = 0; i < ARRAY_SIZE_SIGNED(this->vms); i++, vm++)
-                {
-                    vm->pendingInterrupt = 2;
-                }
-                strcpy(this->lsnmHeader.name, this->replayName);
+                SaveNamedReplay(*this);
             }
             if (this->cursor < 8)
             {
@@ -2062,6 +2138,10 @@ ZunResult ResultScreen::DrawFinalStats()
 
 u32 ResultScreen::OnDraw(ResultScreen *arg)
 {
+#ifdef __3DS__
+    if (Ctr::Records::Active())
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+#endif
     char charBuf[16];
     f32 offsetY;
     f32 offsetX;
@@ -2083,6 +2163,10 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
     g_Supervisor.viewport.height = GAME_WINDOW_HEIGHT;
     g_Supervisor.gfxDevice->SetViewport(g_Supervisor.viewport);
     g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+#ifdef __3DS__
+    // PC animations park inactive text just outside the original 640-pixel viewport.
+    static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->ClipResultForeground();
+#endif
     for (i = 0; i < ARRAY_SIZE_SIGNED(arg->vms); i++, vm++)
     {
         pos = vm->pos;
@@ -2126,6 +2210,7 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
                 }
                 AsciiManager::AddFormatText(&g_AsciiManager, &pos, "%2d", i + 1);
                 pos.x += 48.0f;
+#ifndef __3DS__
                 if (arg->resultScreenState == RESULT_STATE_ENTER_NAME &&
                     node->data->base.isPlayerScore)
                 {
@@ -2134,6 +2219,7 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
                     name[arg->cursor >= 8 ? 7 : arg->cursor] = '_';
                     AsciiManager::AddFormatText(&g_AsciiManager, &pos, "%8s", name);
                 }
+#endif
                 if (node->data->stage <= 6)
                 {
                     AsciiManager::AddFormatText(
@@ -2258,6 +2344,7 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
             }
         }
     }
+#ifndef __3DS__
     if (arg->resultScreenState == RESULT_STATE_ENTER_NAME ||
         arg->resultScreenState == RESULT_STATE_REPLAY_SAVING)
     {
@@ -2313,6 +2400,7 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
             pos.y += 18.0f;
         }
     }
+#endif
     g_AsciiManager.scale.x = 1.0f;
     g_AsciiManager.scale.y = 1.0f;
     if (arg->resultScreenState >= RESULT_STATE_REPLAY_SAVE_PROMPT &&
@@ -2384,37 +2472,62 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
-ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
+void ResultScreen::InitRankings()
 {
-    i32 k;
-    i32 j;
-    i32 catkIdx;
-    Catk *catk;
-    AnmVm *vm;
-    i32 i;
-
-    g_GameManager.HasUnlockedPhantasmAndMaxClears();
+    i32 i, j, k;
     for (i = 0; i < DIFF_COUNT; i++)
     {
         for (j = 0; j < SHOT_COUNT; j++)
         {
             for (k = 0; k < 10; k++)
             {
-                arg->defaultScores[i][j][k].score = 100000 - k * 10000;
-                arg->defaultScores[i][j][k].slowRatePercent = 0.0f;
-                memcpy(&arg->defaultScores[i][j][k].base.magic, "DMYS", 4);
-                arg->defaultScores[i][j][k].base.version = 1;
-                arg->defaultScores[i][j][k].base.th7kLen2 = sizeof(Hscr);
-                arg->defaultScores[i][j][k].base.th7kLen = sizeof(Hscr);
-                arg->defaultScores[i][j][k].stage = 1;
-                arg->defaultScores[i][j][k].base.isPlayerScore = 0;
-                arg->defaultScores[i][j][k].numRetries = 0;
-                arg->LinkScoreEx(arg->defaultScores[i][j] + k, i, j);
-                strcpy(arg->defaultScores[i][j][k].name, "--------");
-                strcpy(arg->defaultScores[i][j][k].date, "--/--");
+                defaultScores[i][j][k].score = 100000 - k * 10000;
+                defaultScores[i][j][k].slowRatePercent = 0.0f;
+                memcpy(&defaultScores[i][j][k].base.magic, "DMYS", 4);
+                defaultScores[i][j][k].base.version = 1;
+                defaultScores[i][j][k].base.th7kLen2 = sizeof(Hscr);
+                defaultScores[i][j][k].base.th7kLen = sizeof(Hscr);
+                defaultScores[i][j][k].stage = 1;
+                defaultScores[i][j][k].base.isPlayerScore = 0;
+                defaultScores[i][j][k].numRetries = 0;
+                LinkScoreEx(defaultScores[i][j] + k, i, j);
+                strcpy(defaultScores[i][j][k].name, "--------");
+                strcpy(defaultScores[i][j][k].date, "--/--");
             }
         }
     }
+}
+
+void ResultScreen::CountCaptures()
+{
+    i32 i, catkIdx;
+    Catk *catk;
+    for (i = 0; i < SHOT_COUNT + 1; i++)
+    {
+        catk = g_GameManager.catk;
+        spellsCapturedPerShot[i] = 0;
+        for (catkIdx = 0; catkIdx < SPELLCARD_COUNT; catkIdx++, catk++)
+        {
+            if (catk->base.magic != CATK_MAGIC || catk->base.version != 1)
+            {
+                continue;
+            }
+            if (catk->numSuccessesPerShot[i] != 0)
+            {
+                spellsCapturedPerShot[i]++;
+            }
+        }
+    }
+}
+
+ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
+{
+    i32 j;
+    AnmVm *vm;
+    i32 i;
+
+    g_GameManager.HasUnlockedPhantasmAndMaxClears();
+    arg->InitRankings();
     if (arg->resultScreenState != RESULT_STATE_INIT_PARSE_ONLY)
     {
         if (g_AnmManager->LoadSurface(0, "data/result/result.jpg") != ZUN_SUCCESS)
@@ -2482,24 +2595,15 @@ ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
                 .score = g_GameManager.globals->score;
         }
         arg->resultScreenState = RESULT_STATE_REPLAY_SAVE_PROMPT;
-        strcpy(arg->replayName, arg->lsnmHeader.name);
+        SDL_strlcpy(arg->replayName, arg->lsnmHeader.name, sizeof(arg->replayName));
     }
-    for (i = 0; i < SHOT_COUNT + 1; i++)
-    {
-        catk = g_GameManager.catk;
-        arg->spellsCapturedPerShot[i] = 0;
-        for (catkIdx = 0; catkIdx < SPELLCARD_COUNT; catkIdx++, catk++)
-        {
-            if (catk->base.magic != CATK_MAGIC || catk->base.version != 1)
-            {
-                continue;
-            }
-            if (catk->numSuccessesPerShot[i] != 0)
-            {
-                arg->spellsCapturedPerShot[i]++;
-            }
-        }
-    }
+    arg->CountCaptures();
+#ifdef __3DS__
+    if (arg->resultScreenState == RESULT_STATE_INIT)
+        Ctr::Records::Open(*arg);
+    else if (arg->resultScreenState != RESULT_STATE_INIT_PARSE_ONLY)
+        Ctr::Records::OpenPostGame();
+#endif
     arg->spellcardListPage = 6;
     arg->prevSpellcardListPage = 6;
     arg->listScrollAnimState = 0;
@@ -2515,6 +2619,10 @@ ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
 
 ZunResult ResultScreen::DeletedCallback(ResultScreen *arg)
 {
+#ifdef __3DS__
+    if (arg->resultScreenState != RESULT_STATE_INIT_PARSE_ONLY)
+        Ctr::Records::Close();
+#endif
     i32 i;
     i32 j;
 

@@ -199,7 +199,7 @@ void *Pbg4File::ReadRemaining(u32 max)
 
 void Pbg4File::GetFullPath(char *out, const char *filename)
 {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__3DS__)
     snprintf(out, 1024, "%s", filename);
     return;
 #endif

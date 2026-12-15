@@ -1,3 +1,6 @@
+#ifdef __3DS__
+#include "ctr/Training.hpp"
+#endif
 #include "GameManager.hpp"
 
 #include <cstdio>
@@ -175,6 +178,10 @@ u32 GameManager::OnUpdate(GameManager *arg)
     u32 i;
     i32 csum;
 
+#ifdef __3DS__
+    if (Ctr::Training::Countdown())
+        return CHAIN_CALLBACK_RESULT_BREAK;
+#endif
     if (arg->isInRetryMenu == 0 && arg->isInPauseMenu == 0 && arg->demo == 0 &&
         (arg->slowModeSlowActive == 0 && WAS_PRESSED_RAW(TH_BUTTON_MENU)))
     {
@@ -254,8 +261,10 @@ u32 GameManager::OnUpdate(GameManager *arg)
             g_GameManager.csumFloat = -9999.0f;
         }
     }
+#ifndef __3DS__
     g_Supervisor.gfxDevice->SetClearColor(g_Stage.skyFog.color);
     g_Supervisor.gfxDevice->Clear(CLEAR_DEPTH_BUFFER);
+#endif
     if (arg->isInPauseMenu == 1 || arg->isInPauseMenu == 2 || arg->isInRetryMenu)
     {
         return CHAIN_CALLBACK_RESULT_BREAK;
@@ -458,7 +467,11 @@ ZunResult ResultScreen::ParseScores()
     ParseCatk(scoreDat, g_GameManager.catk);
     ParseClrd(scoreDat, g_GameManager.clrd);
     ParsePscr(scoreDat, &g_GameManager.pscr[0][0][0]);
-    if (g_GameManager.practice)
+    if (g_GameManager.practice
+#ifdef __3DS__
+        && !Ctr::Training::running
+#endif
+    )
     {
         g_GameManager.globals->highScore =
             g_GameManager
@@ -501,7 +514,9 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     g_Supervisor.effectiveFramerateMultiplier = 1.0f;
     if (g_Supervisor.curState != SUPERVISOR_STATE_NEXT_STAGE)
     {
+#ifndef __3DS__
         DrawLoadingSprite();
+#endif
         SAFE_DELETE(arg->defaultCfg);
         SAFE_DELETE(arg->globals);
 
@@ -633,7 +648,11 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
         }
         if (!g_GameManager.replay)
         {
-            if (!arg->defaultCfg->slowMode)
+            if (!arg->defaultCfg->slowMode
+#ifdef __3DS__
+                && !Ctr::Training::running
+#endif
+            )
             {
                 IncrementCappedAgain(
                     &g_GameManager.plst.playDataByDifficulty[g_GameManager.difficulty].playCount,
@@ -687,7 +706,11 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     arg->globals->grazeInStage = 0;
     arg->isInPauseMenu = 0;
     arg->currentStage++;
-    if (!g_GameManager.replay)
+    if (!g_GameManager.replay
+#ifdef __3DS__
+        && !Ctr::Training::running
+#endif
+    )
     {
         shotTypeAndChar = g_GameManager.shotTypeAndCharacter;
         if (arg->globals->numRetries == 0 &&
@@ -790,6 +813,9 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     arg->isTimeStopped = 0;
     arg->globals->score = 0;
     arg->finished = 0;
+#ifdef __3DS__
+    Ctr::Training::Start();
+#endif
     g_AsciiManager.InitializeVms();
     g_GameManager.slowModeSlowActive = 0;
     Supervisor::DrawFpsCounter(0);
@@ -799,6 +825,9 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
 
 ZunResult GameManager::DeletedCallback(GameManager *arg)
 {
+#ifdef __3DS__
+    Ctr::Training::Finish();
+#endif
     g_Supervisor.StopAudio();
     if (g_Supervisor.cfg.musicMode == MUSIC_MIDI && g_Supervisor.midiOutput)
     {
@@ -814,7 +843,11 @@ ZunResult GameManager::DeletedCallback(GameManager *arg)
     EffectManager::CutChain();
     Gui::CutChain();
     ReplayManager::StopRecording();
-    if (!g_GameManager.replay)
+    if (!g_GameManager.replay
+#ifdef __3DS__
+        && !Ctr::Training::running
+#endif
+    )
     {
         g_Supervisor.UpdateTime();
     }

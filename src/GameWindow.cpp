@@ -18,7 +18,14 @@
 #include "SoundPlayer.hpp"
 #include "Stage.hpp"
 #include "Supervisor.hpp"
+#ifdef __3DS__
+#include "ctr/Display.hpp"
+#include "ctr/Records.hpp"
+#include "ctr/Renderer.hpp"
+ZunGraphics *CreateRenderer();
+#else
 #include "graphics/Gles.hpp"
+#endif
 #include "graphics/ZunGraphics.hpp"
 
 GameWindow g_GameWindow;
@@ -29,7 +36,11 @@ f32 g_RenderAlpha = 1.0f;
 bool g_SuppressAnmAdvance;
 
 static GfxInit g_RenderingBackends[] = {
+#ifdef __3DS__
+    CreateRenderer,
+#else
     GlesGraphics::Init,
+#endif
 };
 
 void GameWindow::Present()
@@ -68,6 +79,13 @@ RenderResult GameWindow::Render()
     }
 
     const f64 targetDt = 1.0 / 60.0;
+#ifdef __3DS__
+    if (Ctr::FadePendingScene())
+    {
+        ResetAccumulator();
+        return RENDER_RESULT_KEEP_RUNNING;
+    }
+#endif
 
     u64 currentPerfCounter = SDL_GetPerformanceCounter();
     if (g_LastPerfCounter == 0)
@@ -88,14 +106,25 @@ RenderResult GameWindow::Render()
     }
 
     this->accumulator += elapsed;
+#ifdef __3DS__
+    // A synchronized display frame always consumes its input. Keep extra
+    // elapsed time for catch-up when rendering misses a refresh.
+    this->accumulator = std::max(this->accumulator, targetDt);
+#endif
 
     i32 chainRes = CHAIN_CALLBACK_RESULT_CONTINUE;
     bool updated = false;
 
+#ifndef __3DS__
     u64 timeToRender = SDL_GetTicksNS();
+#endif
 
     while (this->accumulator >= targetDt)
     {
+#ifdef __3DS__
+        // A scene change can reset the accumulator inside the update.
+        this->accumulator -= targetDt;
+#endif
         chainRes = g_Chain.RunCalcChain();
         g_SoundPlayer.ProcessQueues();
 
@@ -108,7 +137,24 @@ RenderResult GameWindow::Render()
             return RENDER_RESULT_EXIT_ERROR;
         }
 
+#ifdef __3DS__
+        // Let the next update install the new stage or records panel.
+        // No swap: both screens retain the last fully composed pair during I/O.
+        if (Ctr::Records::WaitingForPanel() ||
+            g_Supervisor.curState == SUPERVISOR_STATE_NEXT_STAGE ||
+            g_Supervisor.curState == SUPERVISOR_STATE_NEXT_STAGE_USELESS)
+        {
+            ResetAccumulator();
+            return RENDER_RESULT_KEEP_RUNNING;
+        }
+        if (Ctr::FadePendingScene())
+        {
+            ResetAccumulator();
+            return RENDER_RESULT_KEEP_RUNNING;
+        }
+#else
         this->accumulator -= targetDt;
+#endif
         updated = true;
     }
 
@@ -121,6 +167,28 @@ RenderResult GameWindow::Render()
 #endif
 
     g_Supervisor.gfxDevice->BeginFrame();
+#ifdef __3DS__
+    // Records are composed directly on both targets. Keep the previous title
+    // scene intact for both directions of the transition.
+    if (Ctr::Records::Active() && !Ctr::Records::Returning() &&
+        g_Supervisor.curState == SUPERVISOR_STATE_MAINMENU)
+    {
+        Present();
+        if (updated)
+            ++g_FrameCount;
+        return RENDER_RESULT_KEEP_RUNNING;
+    }
+    static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->BeginScene(
+        g_Supervisor.curState == SUPERVISOR_STATE_GAMEMANAGER);
+    // The offscreen texture survives swaps. Clear before any draw chain,
+    // including partial menu draws and the first update after a stage load.
+    g_Supervisor.gfxDevice->SetClearColor({0xff000000});
+    g_Supervisor.gfxDevice->Clear(CLEAR_COLOR_BUFFER | CLEAR_DEPTH_BUFFER);
+    if (Ctr::FirstSceneFrame())
+    {
+        ResetAccumulator();
+    }
+#endif
     g_AnmManager->ResetVertexBuffer();
     g_Supervisor.fogEnabled = 255;
     g_Supervisor.DisableFog();
@@ -145,6 +213,8 @@ RenderResult GameWindow::Render()
         g_FrameCount++;
     }
 
+#ifndef __3DS__
+    // The 3DS renderer already synchronizes each presented frame to VBlank.
     timeToRender = SDL_GetTicksNS() - timeToRender;
 
     constexpr u64 nsPerFrame = 1000000000 / 60;
@@ -153,6 +223,7 @@ RenderResult GameWindow::Render()
         // should have gotten ACTUAL vsync then
         SDL_DelayNS(nsPerFrame - timeToRender);
     }
+#endif
 
     return RENDER_RESULT_KEEP_RUNNING;
 }
@@ -176,6 +247,10 @@ ZunResult GameWindow::InitInterface()
 
 ZunResult GameWindow::CreateGameWindow()
 {
+#ifdef __3DS__
+    g_GameWindow.isAppActive = 1;
+    return ZUN_SUCCESS;
+#else
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 
@@ -238,6 +313,7 @@ ZunResult GameWindow::CreateGameWindow()
 
     SDL_RaiseWindow(g_GameWindow.window);
     return ZUN_SUCCESS;
+#endif
 }
 
 ZunResult GameWindow::InitRendering()

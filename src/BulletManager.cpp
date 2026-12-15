@@ -577,6 +577,7 @@ i32 BulletManager::SpawnBulletPattern(EnemyBulletShooter *bulletProps)
         return 0;
     }
 
+    bool spawned = false;
     bulletProps->sprites = this->bulletTypeTemplates + bulletProps->sprite;
     angle = g_Player.AngleToPlayer(&bulletProps->pos);
     for (x = 0; x < bulletProps->count2; x++)
@@ -587,10 +588,11 @@ i32 BulletManager::SpawnBulletPattern(EnemyBulletShooter *bulletProps)
             {
                 goto stop;
             }
+            spawned = true;
         }
     }
 stop:
-    if ((bulletProps->flags & 0x200) != 0)
+    if (spawned && (bulletProps->flags & 0x200) != 0)
     {
         g_SoundPlayer.PlaySoundByIdx(bulletProps->soundIdx, 0);
     }

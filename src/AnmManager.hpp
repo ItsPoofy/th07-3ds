@@ -142,7 +142,7 @@ struct AnmManager
                         i32 height);
     ZunResult DrawFacingCamera(AnmVm *vm);
     ZunResult DrawInner(AnmVm *vm, u32 drawFlags);
-    ZunResult DrawNoRotation(AnmVm *vm);
+    ZunResult DrawNoRotation(AnmVm *vm, bool snapToPixel = true);
     ZunResult DrawProjected(AnmVm *vm);
     void DrawStringFormat(AnmVm *vm, u32 textColor, u32 outlineType, const char *text, ...);
     void DrawStringFormat2(AnmVm *vm, u32 textColor, u32 outlineType, const char *text, ...);
@@ -154,7 +154,8 @@ struct AnmManager
                               const char *str, ...);
     i32 ExecuteScript(AnmVm *vm);
     void Flush();
-    i32 LoadAnm(i32 textureIdx, AnmRawEntry *rawEntry, i32 spriteIdxOffset, u32 ownsMemory);
+    i32 LoadAnm(i32 textureIdx, AnmRawEntry *rawEntry, i32 spriteIdxOffset, u32 ownsMemory,
+                ZunImageInfoEmbedded *image = nullptr);
     i32 LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset);
     void LoadSprite(u32 spriteIdx, AnmLoadedSprite *sprite);
     ZunResult LoadSurface(i32 surfaceIdx, const char *path);
@@ -413,9 +414,11 @@ struct AnmManager
     AnmLoadedSprite *currentSprite;
     RenderVertexInfo vertexBufferContents[4];
     u32 spritesToDraw;
+#ifndef __3DS__
     VertexTex1DiffuseXyzrhw spriteVertexBuffer[49152];
     VertexTex1DiffuseXyzrhw *vertexBufferCurPtr;
     VertexTex1DiffuseXyzrhw *vertexBufferStartPtr;
+#endif
     i32 screenshotTextureId;
     i32 screenshotSrcLeft;
     i32 screenshotSrcTop;

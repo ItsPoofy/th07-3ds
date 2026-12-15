@@ -1,3 +1,8 @@
+#ifdef __3DS__
+#include "ctr/Menu.hpp"
+#include "ctr/Renderer.hpp"
+#include "ctr/GameplayHud.hpp"
+#endif
 #include "AsciiManager.hpp"
 
 #include <algorithm>
@@ -120,6 +125,9 @@ u32 AsciiManager::OnDrawMenus(AsciiManager *arg)
 
 u32 AsciiManager::OnDrawPopups(AsciiManager *arg)
 {
+#ifdef __3DS__
+    static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->BeginGameplayUi();
+#endif
     arg->DrawPopups();
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
@@ -475,8 +483,20 @@ void AsciiManager::CreatePopup2(ZunVec3 *pos, i32 value, u32 color)
     this->nextPopupIndex2++;
 }
 
+static bool UsePauseScreenshot()
+{
+    return g_Supervisor.hasLockableBackbuffer;
+}
+
 i32 PauseMenu::OnUpdate()
 {
+#ifdef __3DS__
+    const bool selectYes = WAS_PRESSED_RAW(TH_BUTTON_LEFT);
+    const bool selectNo = WAS_PRESSED_RAW(TH_BUTTON_RIGHT);
+#else
+    constexpr bool selectYes = false;
+    constexpr bool selectNo = false;
+#endif
     i32 i;
 
     this->UpdatePrev();
@@ -551,7 +571,7 @@ i32 PauseMenu::OnUpdate()
         }
         this->curState++;
         this->numFrames = 0;
-        if (g_Supervisor.hasLockableBackbuffer)
+        if (UsePauseScreenshot())
         {
             g_AnmManager->SetAnmIdxAndExecuteScript(&this->menuBackground, ANM_OFFSET_MENU_BG);
             if (g_AnmManager->CreateScreenshotTexture(
@@ -713,7 +733,7 @@ i32 PauseMenu::OnUpdate()
         this->menuSprites[6].offset = ZunVec3(0.0f, 0.0f, 0.0f);
         if (this->numFrames >= 4)
         {
-            if (WAS_PRESSED_RAW(TH_BUTTON_UP) || WAS_PRESSED_RAW(TH_BUTTON_DOWN))
+            if (selectNo || WAS_PRESSED_RAW(TH_BUTTON_UP) || WAS_PRESSED_RAW(TH_BUTTON_DOWN))
             {
                 if (this->curState == PAUSE_MENU_STATE_CONFIRM_RETURN_SELECTING_YES)
                 {
@@ -752,7 +772,7 @@ i32 PauseMenu::OnUpdate()
         this->menuSprites[6].offset = ZunVec3(-4.0f, -4.0f, 0.0f);
         if (this->numFrames >= 4)
         {
-            if (WAS_PRESSED_RAW(TH_BUTTON_UP) || WAS_PRESSED_RAW(TH_BUTTON_DOWN))
+            if (selectYes || WAS_PRESSED_RAW(TH_BUTTON_UP) || WAS_PRESSED_RAW(TH_BUTTON_DOWN))
             {
                 if (this->curState == PAUSE_MENU_STATE_CONFIRM_RETURN_SELECTING_NO)
                 {
@@ -817,7 +837,7 @@ i32 PauseMenu::OnUpdate()
     {
         g_AnmManager->ExecuteScript(&this->menuSprites[i]);
     }
-    if (g_Supervisor.hasLockableBackbuffer)
+    if (UsePauseScreenshot())
     {
         g_AnmManager->ExecuteScript(&this->menuBackground);
     }
@@ -837,13 +857,19 @@ void PauseMenu::OnDraw()
         g_Supervisor.viewport.width = (u32)g_GameManager.arcadeRegionSize.x;
         g_Supervisor.viewport.height = (u32)g_GameManager.arcadeRegionSize.y;
         g_Supervisor.gfxDevice->SetViewport(g_Supervisor.viewport);
-        if (g_Supervisor.hasLockableBackbuffer && this->curState != PAUSE_MENU_STATE_INIT)
+        if (UsePauseScreenshot() && this->curState != PAUSE_MENU_STATE_INIT)
         {
             // This is indeed an entire AnmVm on the stack
             AnmVm menuBg = this->menuBackground;
             menuBg.zWriteDisable = 1;
             g_AnmManager->DrawNoRotation(&menuBg);
         }
+#ifdef __3DS__
+        // Top layouts share the original capture and tint. Citro2D places the
+        // glyphs on their respective screens after the playfield is composed.
+        if (Ctr::settings.mode != Ctr::Original)
+            return;
+#endif
         for (i = 0; i < ARRAY_SIZE_SIGNED(this->menuSprites); i++)
         {
             if (this->menuSprites[i].visible)
@@ -901,7 +927,7 @@ i32 RetryMenu::OnUpdate()
                                               ANM_SPRITE_ASCII_RETRY_MENU_LIVES -
                                               (u32)g_GameManager.globals->numRetries);
             this->menuSprites[RETRY_MENU_SPRITES - 1].pendingInterrupt = 1;
-            if (g_Supervisor.hasLockableBackbuffer)
+            if (UsePauseScreenshot())
             {
                 g_AnmManager->SetAnmIdxAndExecuteScript(&this->menuBackground, ANM_OFFSET_MENU_BG);
                 if (g_AnmManager->CreateScreenshotTexture(
@@ -1053,7 +1079,7 @@ i32 RetryMenu::OnUpdate()
     {
         g_AnmManager->ExecuteScript(&this->menuSprites[i]);
     }
-    if (g_Supervisor.hasLockableBackbuffer)
+    if (UsePauseScreenshot())
     {
         g_AnmManager->ExecuteScript(&this->menuBackground);
     }
@@ -1073,11 +1099,17 @@ void RetryMenu::OnDraw()
         g_Supervisor.viewport.width = g_GameManager.arcadeRegionSize.x;
         g_Supervisor.viewport.height = g_GameManager.arcadeRegionSize.y;
         g_Supervisor.gfxDevice->SetViewport(g_Supervisor.viewport);
-        if (g_Supervisor.hasLockableBackbuffer &&
+        if (UsePauseScreenshot() &&
             (this->curState != RETRY_MENU_STATE_INIT || this->numFrames > 2))
         {
             g_AnmManager->DrawNoRotation(&this->menuBackground);
         }
+#ifdef __3DS__
+        // Top layouts share the original capture and tint. Citro2D places the
+        // glyphs on their respective screens after the playfield is composed.
+        if (Ctr::settings.mode != Ctr::Original)
+            return;
+#endif
         if (this->curState == RETRY_MENU_STATE_SELECTING_CONTINUE ||
             this->curState == RETRY_MENU_STATE_SELECTING_RETURN)
         {
@@ -1174,7 +1206,12 @@ void AsciiManager::DrawPopups()
         }
     }
 
+#ifdef __3DS__
+    const bool coveredByDialogue = Ctr::settings.mode == Ctr::TopOnly && Ctr::Hud::DialogueOpacity() > 0;
+    if (this->cherryGauge.visible && !coveredByDialogue)
+#else
     if (this->cherryGauge.visible)
+#endif
     {
         divisor = 100000;
         hasNonZeroDigit = false;

@@ -150,8 +150,14 @@ u8 *Controller::GetControllerState()
     return g_ControllerData;
 }
 
+#ifdef __3DS__
+#include "ctr/Display.hpp"
+#endif
 u16 Controller::GetInput()
 {
+#ifdef __3DS__
+    return Ctr::Buttons();
+#else
     u16 buttons = 0;
 
     const bool *keys = SDL_GetKeyboardState(NULL);
@@ -183,6 +189,7 @@ u16 Controller::GetInput()
     buttons |= KEY_PRESSED(SDL_SCANCODE_RETURN, TH_BUTTON_ENTER);
 
     return GetControllerInput(buttons) | Touch::GetButtonBits();
+#endif
 }
 
 void Controller::ResetKeyboard()

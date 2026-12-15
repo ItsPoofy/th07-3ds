@@ -1,4 +1,13 @@
+#ifdef __3DS__
+#include "ctr/Training.hpp"
+#endif
+#ifdef __3DS__
+#include "ctr/AssetRoot.hpp"
+#endif
 #include "Supervisor.hpp"
+#ifdef __3DS__
+#include "ctr/Menu.hpp"
+#endif
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gamepad.h>
@@ -157,6 +166,14 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
     {
         g_CurFrameRawInput |= Controller::GetInput();
     }
+#ifdef __3DS__
+    if (Ctr::Training::running && arg->wantedState == SUPERVISOR_STATE_GAMEMANAGER &&
+        arg->curState == SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME)
+    {
+        arg->curState = SUPERVISOR_STATE_GAMEMANAGER;
+        Ctr::Training::Complete();
+    }
+#endif
     if (arg->wantedState != arg->curState)
     {
         arg->prevState = arg->wantedState;
@@ -362,7 +379,11 @@ u32 Supervisor::OnDraw(Supervisor *arg)
 {
     (void)arg;
 
+#ifdef __3DS__
+    DrawFpsCounter(Ctr::settings.fps);
+#else
     DrawFpsCounter(1);
+#endif
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -373,6 +394,7 @@ ZunResult Supervisor::SetupInput()
         return ZUN_ERROR;
     }
 
+#ifndef __3DS__
     if (SDL_Init(SDL_INIT_GAMEPAD))
     {
         i32 numGamepads;
@@ -391,26 +413,26 @@ ZunResult Supervisor::SetupInput()
         }
     }
 
+#endif
     return ZUN_SUCCESS;
 }
 
 ZunResult Supervisor::LoadGameData()
 {
     char verFile[128];
-    if (g_Pbg4Archive.Load(FileSystem::GetBasePath("th07.dat").c_str()))
-    {
-        sprintf(verFile, "th07_%.4x%c.ver", 256, 98);
-        g_Supervisor.versionData = (char *)FileSystem::OpenFile(verFile, 0);
-        g_Supervisor.versionDataSize = g_LastFileSize;
-        if (!g_Supervisor.versionData)
-        {
-            g_GameErrorContext.Fatal("error : データのバージョンが違います\n");
-            return ZUN_ERROR;
-        }
-    }
-    else
+#ifndef __3DS__
+    if (!g_Pbg4Archive.Load(FileSystem::GetBasePath("th07.dat").c_str()))
     {
         g_GameErrorContext.Fatal("error : データファイルが存在しません\n");
+        return ZUN_ERROR;
+    }
+#endif
+    sprintf(verFile, "th07_%.4x%c.ver", 256, 98);
+    g_Supervisor.versionData = (char *)FileSystem::OpenFile(verFile, 0);
+    g_Supervisor.versionDataSize = g_LastFileSize;
+    if (!g_Supervisor.versionData)
+    {
+        g_GameErrorContext.Fatal("error : データのバージョンが違います\n");
         return ZUN_ERROR;
     }
     return ZUN_SUCCESS;
@@ -455,19 +477,27 @@ i32 Supervisor::CheckVSync()
         }
 
         g_Supervisor.gfxDevice->BeginFrame();
+#ifndef __3DS__
         g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+#endif
         g_Supervisor.gfxDevice->EndFrame();
         g_Supervisor.gfxDevice->SwapBuffers();
+#ifndef __3DS__
         SDL_Delay(16);
+#endif
     }
 
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
     return 0;
 #endif
 
+#ifdef __3DS__
+    g_Supervisor.vsyncDisabled = FALSE;
+    return 0;
+#endif
     if (g_GameWindow.window)
     {
-        i32 swapInterval = 0;
+        int swapInterval = 0;
         SDL_GL_GetSwapInterval(&swapInterval);
 
         // we have hardware vsync, so we can probably be reasonably sure that the game won't run at
@@ -500,7 +530,12 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     {
         return ZUN_ERROR;
     }
+#ifdef __3DS__
+    if (g_AnmManager->LoadSurface(0, TH07_ASSET_ROOT "splash.tex") != ZUN_SUCCESS)
+        return ZUN_ERROR;
+#else
     g_AnmManager->LoadSurface(0, "data/title/th07logo.jpg");
+#endif
     g_Supervisor.isInEnding = TRUE;
     if (!g_Supervisor.vsyncDisabled)
     {
@@ -512,7 +547,9 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
         while (i < 4)
         {
             g_Supervisor.gfxDevice->BeginFrame();
+#ifndef __3DS__
             g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+#endif
             g_Supervisor.gfxDevice->EndFrame();
             g_Supervisor.gfxDevice->SwapBuffers();
             i++;
@@ -863,10 +900,12 @@ i32 Supervisor::TakeSnapshot(const char *filename)
 
 ZunResult Supervisor::LoadConfig(const char *configFilename)
 {
+#ifndef __3DS__
     i32 bgmData[4];
     SDL_IOStream *bgm;
     i32 bgm2Data[4];
     SDL_IOStream *bgm2;
+#endif
     u32 *configFile;
 
     memset(&g_Supervisor.cfg, 0, sizeof(GameConfiguration));
@@ -881,6 +920,7 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
         g_Supervisor.cfg.version = 0x70002;
         g_Supervisor.cfg.padAxisX = 600;
         g_Supervisor.cfg.padAxisY = 600;
+#ifndef __3DS__
         bgm2 = SDL_IOFromFile(FileSystem::GetBasePath("thbgm.dat").c_str(), "rb");
         if (bgm2)
         {
@@ -898,6 +938,9 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
             g_Supervisor.cfg.musicMode = MUSIC_MIDI;
             Supervisor::DebugPrint("wave データが無いので、midi にします\n");
         }
+#else
+        g_Supervisor.cfg.musicMode = MUSIC_WAV;
+#endif
         g_Supervisor.cfg.playSounds = 1;
         g_Supervisor.cfg.defaultDifficulty = (u8)DIFF_NORMAL;
         g_Supervisor.cfg.windowed = 0;
@@ -912,6 +955,7 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
         g_Supervisor.cfg = *(GameConfiguration *)configFile;
         free(configFile);
 
+#ifndef __3DS__
         bgm = SDL_IOFromFile(FileSystem::GetBasePath("thbgm.dat").c_str(), "rb");
         if (bgm)
         {
@@ -923,6 +967,9 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
                 return ZUN_ERROR;
             }
         }
+#else
+        g_Supervisor.cfg.musicMode = MUSIC_WAV;
+#endif
         if (!(g_Supervisor.cfg.lifeCount < 5 && g_Supervisor.cfg.bombCount < 4 &&
               g_Supervisor.cfg.colorMode16bit < 2 && g_Supervisor.cfg.musicMode < 3 &&
               g_Supervisor.cfg.defaultDifficulty < 6 && g_Supervisor.cfg.playSounds < 2 &&

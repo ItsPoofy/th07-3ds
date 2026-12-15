@@ -34,6 +34,9 @@ struct StageReplayData
     u8 powerItemCountForScore;
     u8 spellCardsCaptured;
     i32 unused_28;
+#ifdef __3DS__
+    static constexpr i32 AlwaysCollect = 0x37434f50; // POC7
+#endif
     ReplayDataInput replayInputs[115189];
 };
 static_assert(sizeof(StageReplayData) == 0x70800);

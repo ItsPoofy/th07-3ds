@@ -3,7 +3,9 @@
 #include "GameErrorContext.hpp"
 #include "ZunResult.hpp"
 #include "inttypes.hpp"
+#ifndef __3DS__
 #include "miniaudio.h"
+#endif
 
 enum AudioOpcode
 {
@@ -81,6 +83,7 @@ struct SoundPlayerCommand
     char string[256];
 };
 
+#ifndef __3DS__
 struct ThBgmDataSource
 {
     ma_data_source_base base;
@@ -97,6 +100,7 @@ struct ThBgmDataSource
     u32 segmentBytesRemaining;
 };
 
+#endif
 #define MAX_SOUND_COMMANDS 31
 
 struct SoundPlayer
@@ -118,6 +122,15 @@ struct SoundPlayer
     ZunResult StartBGM(const char *path);
     void StopBGM();
 
+#ifdef __3DS__
+    void FadeOut(f32 duration);
+    bool MusicPosition(float &seconds, float &duration);
+    void SeekMusic(float fraction);
+    bool MusicPaused() const;
+    i32 curBgmIdx = -1;
+    ThBgmFormat *bgmFmtData = nullptr;
+    char bgmArchivePath[512]{};
+#else
     void FadeOut(f32 duration)
     {
         g_GameErrorContext.Log("%f\n", duration);
@@ -149,6 +162,7 @@ struct SoundPlayer
     char bgmArchivePath[512];
     ThBgmDataSource *bgmDataSource;
     ma_sound *backgroundMusic;
+#endif
     i32 bgmSeekOffset;
 };
 

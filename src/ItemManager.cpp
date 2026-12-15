@@ -1,3 +1,8 @@
+#include <algorithm>
+#ifdef __3DS__
+#include "ctr/Menu.hpp"
+#include "ReplayManager.hpp"
+#endif
 #include "ItemManager.hpp"
 
 #include "AnmIdx.hpp"
@@ -131,6 +136,20 @@ void ItemManager::OnUpdate()
     f32 itemTimerSecs;
     i32 i;
 
+    bool alwaysCollect = false;
+#ifdef __3DS__
+    if (g_GameManager.replay || g_GameManager.demo)
+    {
+        const int stage = std::clamp(int(g_GameManager.currentStage) - 1, 0, REPLAY_STAGE_COUNT - 1);
+        const auto *record = g_ReplayManager && g_ReplayManager->data
+                                 ? g_ReplayManager->data->stageReplayData[stage] : nullptr;
+        alwaysCollect = record && record->unused_28 == StageReplayData::AlwaysCollect;
+    }
+    else
+    {
+        alwaysCollect = Ctr::settings.autoCollect;
+    }
+#endif
     item = this->items;
     ZunVec3 grabItemSize(g_Player.shooterData->itemCollectRadius,
                          g_Player.shooterData->itemCollectRadius, 16.0f);
@@ -168,7 +187,7 @@ void ItemManager::OnUpdate()
         else
         {
             if (item->state == ITEM_STATE_AUTOCOLLECT ||
-                ((128.0 <= (f64)g_GameManager.GetPower() || g_GameManager.difficulty >= 4) &&
+                ((alwaysCollect || 128.0 <= (f64)g_GameManager.GetPower() || g_GameManager.difficulty >= 4) &&
                  g_Player.pos.y < g_Player.shooterData->pocY) ||
                 g_Player.borderState == BORDER_ACTIVE)
             {

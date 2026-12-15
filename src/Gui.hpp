@@ -236,6 +236,7 @@ struct Gui
 
     ZunResult ActualAddedCallback();
     void ClearActiveSprites();
+    static void PrepareBoss();
     static void CopyEnemyNameTexture(i32 spriteIdx);
     void DrawGameScene();
     void DrawStageElements();
@@ -249,10 +250,10 @@ struct Gui
 
     void EndEnemySpellcard();
     void EndPlayerSpellcard();
-    void ShowBombNamePortrait(i32 sprite, const char *name);
+    void ShowBombNamePortrait(i32 sprite, const char *name, int bomb);
     void ShowBonusScore(i32 score);
     void ShowStatusPopup(i32 fmtArg, i32 popupType);
-    void ShowSpellcard(i32 spellcardSprite, const char *spellcardName);
+    void ShowSpellcard(i32 spellcardSprite, const char *spellcardName, int card);
     void ShowSpellcardBonus(i32 fmtArg);
     void UpdateGui();
 

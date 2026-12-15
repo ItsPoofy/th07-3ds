@@ -7,6 +7,7 @@
 enum RendererType
 {
     RENDERER_OPENGLES,
+    RENDERER_CITRO3D,
 };
 
 enum DepthFunc
@@ -94,6 +95,11 @@ enum PixelFormat
 
 enum PixelDataType
 {
+#ifdef __3DS__
+    PIXEL_TILED_RGBA8,
+    PIXEL_TILED_RGBA4,
+    PIXEL_TILED_RGB565,
+#endif
     PIXEL_UNSIGNED_BYTE,
     PIXEL_UNSIGNED_SHORT_5_5_5_1,
     PIXEL_UNSIGNED_SHORT_5_6_5,
@@ -155,6 +161,10 @@ class ZunGraphics
     virtual void SetTextureSubImage(i32 xoffset, i32 yoffset, i32 width, i32 height,
                                     const void *data) = 0;
     virtual void ReadPixels(i32 x, i32 y, i32 width, i32 height, void *pixels) = 0;
+#ifdef __3DS__
+    virtual void DrawQuads(u32 count) = 0;
+    virtual bool PushQuad(const struct VertexTex1DiffuseXyzrhw *corners) = 0;
+#endif
     virtual void DrawPrimitive(PrimitiveType type, i32 startVertex, i32 primitiveCount) = 0;
     virtual void DrawPrimitiveUP(PrimitiveType type, i32 primitiveCount, const void *vertexData,
                                  i32 vertexStride) = 0;
