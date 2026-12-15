@@ -1,0 +1,34 @@
+# Build from source
+
+## Build the 3DSX
+
+Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the `3ds-dev` group, the 3DS portlibs for FreeType, JPEG, PNG, bzip2, and zlib, CMake, Ninja, and Python 3. Set `DEVKITPRO` and `DEVKITARM` to your SDK directories.
+
+Clone the repository with its SDL3, SDL3_image, and SDL3_ttf submodules.
+
+```sh
+git clone --recurse-submodules https://github.com/ItsPoofy/th07-3ds.git
+cd th07-3ds
+```
+
+On Windows, run these commands from PowerShell at the repository root. The build directory sits outside the checkout.
+
+```powershell
+cmake -S . -B ../th07-build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/Windows3DS.cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build ../th07-build
+```
+
+Copy `../th07-build/th07.3dsx` to the SD card and follow the [installation instructions](../README.md#installation).
+
+## Game assets
+
+The standard build reads converted assets from `/3ds/th07/assets/`. The converter takes `th07.dat` and `thbgm.dat` from your PC installation. Packaging the converter itself requires additional artwork, fonts, translations, and sprite resources kept outside this repository.
+
+For a local test build with embedded assets, configure a separate build directory and point `TH07_ASSET_DIR` at the folder created by the converter.
+
+```powershell
+cmake -S . -B ../th07-integrated -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/Windows3DS.cmake -DCMAKE_BUILD_TYPE=Release -DTH07_EMBED_ASSETS=ON "-DTH07_ASSET_DIR=C:/path/to/assets"
+cmake --build ../th07-integrated
+```
+
+The resulting `th07-integrated.3dsx` contains game data. Keep it private.
