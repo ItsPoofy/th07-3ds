@@ -1913,10 +1913,12 @@ bool ReplayFileMatches(const std::string &name)
 static void CacheReplayList(MainMenu &menu)
 {
     const fs::path directory = FileSystem::GetPrefPath("replay");
-    fs::create_directory(directory);
+    std::error_code error;
+    fs::create_directory(directory, error);
     std::vector<fs::path> paths;
-    for (const auto &entry : fs::directory_iterator(directory))
+    for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
     {
+        const auto &entry = *it;
         const auto name = entry.path().filename().string();
         if (ReplayFileMatches(name) ||
             (name.size() == 10 && name.starts_with("th7_") && name.ends_with(".rpy") &&
@@ -1977,7 +1979,11 @@ u32 MainMenu::OnUpdateSelectReplay()
             }
 #endif
             g_AnmManager->SetInterruptActiveVms(this->vms, this->vmCount, 14);
+#ifdef __3DS__
+            this->cursor = this->chosenReplay;
+#else
             this->cursor = 0;
+#endif
             this->menuSubState = MENU_SUBSTATE_SELECT_INIT;
             this->inputDelayTimer = 0;
             this->curDescriptionVm = NULL;
@@ -2195,6 +2201,9 @@ u32 MainMenu::OnUpdateSelectReplay()
         if (WAS_PRESSED_RAW(TH_BUTTON_SELECTMENU))
         {
             g_GameManager.SetIsReplay(TRUE);
+#ifdef __3DS__
+            Ctr::Records::RememberPlayback(this->replayFilenames[this->chosenReplay]);
+#endif
             SDL_strlcpy(g_GameManager.replayFilename, this->replayFilenames[this->chosenReplay],
                         sizeof(g_GameManager.replayFilename));
             g_GameManager.difficulty = this->currentReplay->data.difficulty;
@@ -2705,7 +2714,8 @@ ZunResult MainMenu::AddedCallback(MainMenu *arg)
 
 ZunResult MainMenu::Release()
 {
-    SAFE_FREE(this->currentReplay);
+    ReplayManager::FreeReplay(this->currentReplay);
+    this->currentReplay = nullptr;
     if (this->vms)
     {
         delete[] this->vms;

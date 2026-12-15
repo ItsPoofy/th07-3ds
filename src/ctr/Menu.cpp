@@ -26,6 +26,28 @@
 namespace Ctr
 {
 Settings settings;
+static Settings replaySettings;
+static bool playingReplay;
+
+const Settings &EffectiveSettings()
+{
+    return playingReplay ? replaySettings : settings;
+}
+
+bool SetReplaySettings(const Settings *options)
+{
+    const bool english = EffectiveSettings().english;
+    playingReplay = options != nullptr;
+    if (options)
+        replaySettings = *options;
+    if (english == EffectiveSettings().english || g_Supervisor.curState == SUPERVISOR_STATE_EXIT)
+        return true;
+
+    static_cast<Renderer *>(g_Supervisor.gfxDevice)->Finish();
+    AsciiManager::DeletedCallback(&g_AsciiManager);
+    return AsciiManager::AddedCallback(&g_AsciiManager) == ZUN_SUCCESS && LoadMenuArt();
+}
+
 namespace
 {
 enum Page

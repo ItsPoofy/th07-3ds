@@ -51,11 +51,11 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
             static const char *characters[] = {"reimu", "marisa", "sakuya"};
             char variant[128];
             snprintf(variant, sizeof(variant), TH07_ASSET_ROOT "variants/%s-%s/textures/%s",
-                     characters[filename[7] - '0'], Ctr::settings.newSprites ? "new" : "old", filename);
+                     characters[filename[7] - '0'], Ctr::EffectiveSettings().newSprites ? "new" : "old", filename);
             if (auto *asset = OpenFile(variant, 1))
                 return asset;
         }
-        if (Ctr::settings.english)
+        if (Ctr::EffectiveSettings().english)
         {
             static Ctr::AssetPack english(TH07_ASSET_ROOT "en/th07.pack");
             if (auto *asset = english.Read(filename, g_LastFileSize))

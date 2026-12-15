@@ -721,6 +721,8 @@ u32 ResultScreen::OnUpdate(ResultScreen *arg)
     if (Ctr::Records::Active())
         return Ctr::Records::Update() ? CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB
                                       : CHAIN_CALLBACK_RESULT_CONTINUE;
+    if (arg->resultScreenState != RESULT_STATE_EXITING)
+        arg->lastResultScreenState = arg->resultScreenState;
 #endif
     arg->UpdatePrev();
 
@@ -1328,12 +1330,13 @@ void ResultScreen::GetDate(char *outDate)
     strftime(outDate, 6, "%m/%d", timeinfo);
 }
 
-static void SaveNamedReplay(ResultScreen &screen)
+static bool SaveNamedReplay(ResultScreen &screen)
 {
     char filename[32];
     snprintf(filename, sizeof(filename), "th7_%.2d.rpy", screen.chosenReplayIdx + 1);
     std::string replayPath = fs::path(FileSystem::GetPrefPath("replay")) / filename;
-    ReplayManager::SaveReplay(replayPath.c_str(), screen.replayName);
+    if (!ReplayManager::SaveReplay(replayPath.c_str(), screen.replayName))
+        return false;
     screen.frameTimer = 0;
     screen.resultScreenState = RESULT_STATE_EXITING;
     AnmVm *vm = screen.vms;
@@ -1342,6 +1345,7 @@ static void SaveNamedReplay(ResultScreen &screen)
         vm->pendingInterrupt = 2;
     }
     strcpy(screen.lsnmHeader.name, screen.replayName);
+    return true;
 }
 
 ZunResult ResultScreen::HandleReplaySaveKeyboard()
@@ -1407,7 +1411,9 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
         {
             if (this->cursor == 0)
             {
+                this->chosenReplayIdx = 0;
             LAB_004473e3:
+                this->cursor = this->chosenReplayIdx;
                 g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
                 this->resultScreenState = RESULT_STATE_REPLAY_SELECT_SAVE_SLOT;
                 vm = this->vms;
@@ -1451,10 +1457,12 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
     case RESULT_STATE_REPLAY_SELECT_SAVE_SLOT:
         if (this->frameTimer == 0)
         {
-            std::filesystem::create_directory(FileSystem::GetPrefPath("replay"));
+            std::error_code error;
+            fs::create_directory(FileSystem::GetPrefPath("replay"), error);
 
             for (i = 0; i < ARRAY_SIZE_SIGNED(this->replays); i++)
             {
+                this->replays[i] = {};
                 char filename[32];
                 snprintf(filename, sizeof(filename), "th7_%.2d.rpy", i + 1);
                 std::string replayPath = fs::path(FileSystem::GetPrefPath("replay")) / filename;
@@ -1467,8 +1475,9 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
                 replayFile = ReplayManager::ValidateReplayData(replayFile, g_LastFileSize);
                 if (replayFile)
                 {
-                    this->replays[i] = *replayFile;
-                    delete replayFile;
+                    this->replays[i].head = replayFile->head;
+                    this->replays[i].data = replayFile->data;
+                    ReplayManager::FreeReplay(replayFile);
                 }
             }
         }
@@ -1536,7 +1545,20 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
 #ifdef __3DS__
         if (!InputName(this->replayName, "Replay name (8 characters)"))
             goto LAB_004473e3;
-        SaveNamedReplay(*this);
+        if (!SaveNamedReplay(*this))
+        {
+            const bool overflow = g_ReplayManager && g_ReplayManager->recordingOverflow;
+            C3D_FrameSync();
+            errorConf dialog;
+            errorInit(&dialog, ERROR_TEXT, CFG_LANGUAGE_EN);
+            errorText(&dialog, overflow ? "This run exceeded the replay recording limit and cannot be saved."
+                                        : "Could not save to /3ds/th07/replay/. Check SD card space and write access.");
+            errorDisp(&dialog);
+            g_GameWindow.ResetAccumulator();
+            if (overflow)
+                goto SOUND_BACK_AND_RETURN;
+            goto LAB_004473e3;
+        }
         g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
         break;
 #endif
@@ -2139,7 +2161,7 @@ ZunResult ResultScreen::DrawFinalStats()
 u32 ResultScreen::OnDraw(ResultScreen *arg)
 {
 #ifdef __3DS__
-    if (Ctr::Records::Active())
+    if (Ctr::Records::Active() || Ctr::Records::ShowingReplaySave())
         return CHAIN_CALLBACK_RESULT_CONTINUE;
 #endif
     char charBuf[16];
@@ -2602,7 +2624,7 @@ ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
     if (arg->resultScreenState == RESULT_STATE_INIT)
         Ctr::Records::Open(*arg);
     else if (arg->resultScreenState != RESULT_STATE_INIT_PARSE_ONLY)
-        Ctr::Records::OpenPostGame();
+        Ctr::Records::OpenPostGame(*arg);
 #endif
     arg->spellcardListPage = 6;
     arg->prevSpellcardListPage = 6;

@@ -377,6 +377,16 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
     C2D_TargetClear(bottom, 0xff000000);
     C2D_SetTintMode(C2D_TintMult);
     C2D_SceneBegin(top);
+    if (g_Supervisor.curState == SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME &&
+        Records::ShowingReplaySave())
+    {
+        Blend(true);
+        Records::DrawReplaySave(true);
+        C2D_Flush();
+        C2D_SceneBegin(bottom);
+        Records::DrawReplaySave(false);
+        return;
+    }
     if (Records::Active())
     {
         if (Records::ShowingTitle())

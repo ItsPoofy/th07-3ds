@@ -1,5 +1,8 @@
 #ifdef __3DS__
 #include "ctr/Menu.hpp"
+#include <memory>
+#include <sys/stat.h>
+#include <string>
 #endif
 #include "ReplayManager.hpp"
 
@@ -15,8 +18,44 @@
 #include "dxutil.hpp"
 #include "pbg4/Lzss.hpp"
 #include <cstdio>
+#include <algorithm>
+#include <iterator>
 
 ReplayManager *g_ReplayManager;
+
+#ifdef __3DS__
+namespace
+{
+std::unique_ptr<ReplayFile, decltype(&ReplayManager::FreeReplay)> pendingReplay(nullptr, ReplayManager::FreeReplay);
+}
+
+bool ReplayManager::PreparePlayback()
+{
+    ReplayFile *file = g_ReplayManager ? g_ReplayManager->data : nullptr;
+    if (!file)
+    {
+        auto *raw = (ReplayFile *)FileSystem::OpenFile(g_GameManager.replayFilename, !g_GameManager.demo);
+        pendingReplay.reset(ValidateReplayData(raw, g_LastFileSize));
+        file = pendingReplay.get();
+    }
+    // GameManager increments currentStage after loading the player.
+    const int index = std::min(int(g_GameManager.currentStage), REPLAY_STAGE_COUNT - 1);
+    if (!file || index < 0 || !file->stageReplayData[index])
+        return false;
+
+    const auto tag = file->stageReplayData[index]->unused_28;
+    Ctr::Settings options = Ctr::settings;
+    options.autoCollect = tag == StageReplayData::AlwaysCollect;
+    if ((tag & 0xff00ffffu) == ('R' | (1 << 8)))
+    {
+        const unsigned flags = unsigned(tag) >> 16;
+        options.autoCollect = flags & 1;
+        options.english = (flags & 2) != 0;
+        options.newSprites = (flags & 8) != 0;
+    }
+    return Ctr::SetReplaySettings(&options);
+}
+#endif
 
 u32 ReplayManager::OnUpdateRng(ReplayManager *arg)
 {
@@ -68,6 +107,14 @@ u32 ReplayManager::OnUpdateRecord(ReplayManager *arg)
     {
         stage = 6; // EXTRASTAGE
     }
+    if (arg->stopped || arg->recordingOverflow)
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+    const auto &inputs = arg->data->stageReplayData[stage]->replayInputs;
+    if (arg->replayInputs >= std::end(inputs) - 2)
+    {
+        arg->recordingOverflow = true;
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+    }
     curInput = g_CurFrameGameInput;
     arg->replayInputs++;
     arg->replayInputsByStage[stage] = arg->replayInputs + 1;
@@ -116,6 +163,12 @@ u32 ReplayManager::OnUpdatePlayback(ReplayManager *arg)
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     }
 
+    const int index = std::min(int(g_GameManager.currentStage) - 1, REPLAY_STAGE_COUNT - 1);
+    if (arg->replayInputs >= arg->replayInputsByStage[index])
+    {
+        g_Supervisor.curState = SUPERVISOR_STATE_REPLAY_END;
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+    }
     g_LastFrameGameInput = g_CurFrameGameInput;
     g_CurFrameGameInput = arg->replayInputs->frameNum;
     arg->replayInputs = arg->replayInputs + 1;
@@ -139,7 +192,7 @@ u32 ReplayManager::OnUpdatePlayback(ReplayManager *arg)
     {
         g_NumOfFramesInputsWereHeld = 0;
     }
-    if (arg->frameId % 30 == 0)
+    if (arg->frameId % 30 == 0 && arg->fpsCursor + 1 < arg->stageFpsDataPointers[index])
     {
         g_Supervisor.curFps = (i16) * (arg->fpsCursor + 1) & 0x7f;
         g_Supervisor.isFpsBad = (i32) * (arg->fpsCursor + 1) >> 7;
@@ -156,6 +209,7 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     i32 i;
     StageReplayData *replayData;
 
+    arg->stopped = false;
     arg->frameId = 0;
     arg->unused_40 = NULL;
     if (!arg->data)
@@ -196,13 +250,25 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     SAFE_FREE(arg->data->stageReplayData[i]);
     SAFE_FREE(arg->data->stageFpsData[i]);
     arg->data->stageReplayData[i] = (StageReplayData *)malloc(sizeof(StageReplayData));
-    arg->data->stageFpsData[i] = (i8 *)malloc(sizeof(StageReplayData));
+    // Two overlapping samples every 30 frames.
+    arg->data->stageFpsData[i] = (i8 *)calloc(sizeof(StageReplayData) / (30 * sizeof(ReplayDataInput)) + 2, 1);
+    if (!arg->data->stageReplayData[i] || !arg->data->stageFpsData[i])
+    {
+        arg->recordingOverflow = true;
+        return ZUN_SUCCESS;
+    }
 
     replayData = arg->data->stageReplayData[i];
     fpsData = arg->data->stageFpsData[i];
 
 #ifdef __3DS__
-    replayData->unused_28 = Ctr::settings.autoCollect ? StageReplayData::AlwaysCollect : 0;
+    // TH06's R, version, flags layout. Bit 2 is reserved for its retexture option.
+    const auto &options = Ctr::settings;
+    const int flags = (options.autoCollect ? 1 : 0) | (options.english ? 2 : 0) |
+                      (options.newSprites ? 8 : 0);
+    replayData->unused_28 = 'R' | (1 << 8) | (flags << 16);
+#else
+    replayData->unused_28 = 0;
 #endif
     replayData->grazeInTotal = g_GameManager.globals->grazeInTotal;
     replayData->bombsRemaining = g_GameManager.globals->bombsRemaining;
@@ -223,7 +289,8 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     arg->replayInputs = replayData->replayInputs;
 
     arg->fpsCursor = fpsData;
-    arg->replayInputs->frameNum = 0;
+    *arg->replayInputs = {};
+    arg->stageFpsDataPointers[i] = fpsData + 2;
     arg->unused_82 = 0;
     return ZUN_SUCCESS;
 }
@@ -242,10 +309,12 @@ ReplayFile *ReplayManager::ValidateReplayData(ReplayFile *data, i32 size)
     ReplayFile *parsed;
     u8 *dataDecompressed;
     u8 *csumPtr;
-    i32 csum;
+    u32 csum;
     u8 *curByte;
     u8 obfOffset;
     i32 i;
+    u32 end;
+    bool present;
 
     u8 *rawFile = (u8 *)data;
     ReplayHeader *rawHead = (ReplayHeader *)rawFile;
@@ -258,7 +327,7 @@ ReplayFile *ReplayManager::ValidateReplayData(ReplayFile *data, i32 size)
     u32 magicT7RP;
     memcpy(&magicT7RP, "T7RP", 4);
 
-    if (rawHead->magic != magicT7RP)
+    if (size < (i32)sizeof(ReplayHeader) || rawHead->magic != magicT7RP)
     {
         goto bad;
     }
@@ -282,53 +351,69 @@ ReplayFile *ReplayManager::ValidateReplayData(ReplayFile *data, i32 size)
     {
         csum += *csumPtr;
     }
-    if (csum != rawHead->checksum)
+    if (csum != u32(rawHead->checksum))
     {
         goto bad;
     }
 
-    dataDecompressed = (u8 *)malloc(rawHead->sizeWithoutHeader + sizeof(ReplayHeader));
-    memcpy(dataDecompressed, rawHead, sizeof(ReplayHeader));
-    Lzss::Decompress(rawFile + sizeof(ReplayHeader), rawHead->compressedSize,
-                     dataDecompressed + sizeof(ReplayHeader), rawHead->sizeWithoutHeader);
+    if (rawHead->compressedSize != size - (i32)sizeof(ReplayHeader) ||
+        rawHead->sizeWithoutHeader < (i32)sizeof(ReplayData) ||
+        rawHead->sizeWithoutHeader > (i32)(sizeof(ReplayData) + REPLAY_STAGE_COUNT * 2 * sizeof(StageReplayData)) ||
+        rawHead->replaySize != rawHead->sizeWithoutHeader + (i32)sizeof(ReplayHeader))
+        goto bad;
 
+    dataDecompressed = (u8 *)malloc(rawHead->replaySize);
+    if (!dataDecompressed || !Lzss::Decompress(rawFile + sizeof(ReplayHeader), rawHead->compressedSize,
+                                              dataDecompressed + sizeof(ReplayHeader), rawHead->sizeWithoutHeader))
+    {
+        free(dataDecompressed);
+        goto bad;
+    }
+    memcpy(dataDecompressed, rawHead, sizeof(ReplayHeader));
     parsed = new ReplayFile;
     parsed->head = *(ReplayHeader *)dataDecompressed;
     parsed->data = *(ReplayData *)(dataDecompressed + sizeof(ReplayHeader));
     parsed->rawData = dataDecompressed;
 
-    for (i = 0; i < REPLAY_STAGE_COUNT; i++)
+    // Inputs are contiguous, followed by one FPS stream per recorded stage.
+    end = rawHead->replaySize;
+    present = false;
+    for (i = REPLAY_STAGE_COUNT - 1; i >= 0; --i)
     {
-        if (parsed->head.stageReplayDataOffsets[i] != 0)
+        const u32 fps = rawHead->stageFpsDataOffsets[i];
+        if (fps && fps < end)
         {
-            parsed->stageReplayData[i] =
-                (StageReplayData *)(dataDecompressed + parsed->head.stageReplayDataOffsets[i]);
+            end = fps;
+            present = true;
         }
-        else
+        else if (fps || rawHead->stageReplayDataOffsets[i])
+            goto invalid;
+        parsed->stageFpsData[i] = fps ? (i8 *)(dataDecompressed + fps) : nullptr;
+    }
+    for (i = REPLAY_STAGE_COUNT - 1; i >= 0; --i)
+    {
+        const u32 offset = rawHead->stageReplayDataOffsets[i];
+        if (offset)
         {
-            parsed->stageReplayData[i] = NULL;
+            if (!parsed->stageFpsData[i] || offset < sizeof(ReplayHeader) + sizeof(ReplayData) ||
+                offset >= end || offset % 4 || end % 4 || end - offset > sizeof(StageReplayData) ||
+                end - offset < offsetof(StageReplayData, replayInputs) + sizeof(ReplayDataInput))
+                goto invalid;
+            end = offset;
         }
-
-        if (parsed->head.stageFpsDataOffsets[i] != 0)
-        {
-            parsed->stageFpsData[i] =
-                (i8 *)(dataDecompressed + parsed->head.stageFpsDataOffsets[i]);
-        }
-        else
-        {
-            parsed->stageFpsData[i] = NULL;
-        }
+        else if (parsed->stageFpsData[i])
+            goto invalid;
+        parsed->stageReplayData[i] = offset ? (StageReplayData *)(dataDecompressed + offset) : nullptr;
     }
 
-    if (parsed->data.cfg.slowMode)
-    {
-        FreeReplay(parsed);
-        goto bad;
-    }
+    if (!present || parsed->data.shotType >= 6 || parsed->data.difficulty >= 6 || parsed->data.cfg.slowMode)
+        goto invalid;
 
     free(rawFile);
     return parsed;
 
+invalid:
+    FreeReplay(parsed);
 bad:
     free(rawFile);
     return NULL;
@@ -343,53 +428,34 @@ ZunResult ReplayManager::AddedCallbackPlayback(ReplayManager *arg)
     arg->frameId = 0;
     if (!arg->data)
     {
+#ifdef __3DS__
+        arg->data = pendingReplay.release();
+#else
         arg->data = (ReplayFile *)FileSystem::OpenFile(arg->replayFilename, !g_GameManager.demo);
         arg->data = ValidateReplayData(arg->data, g_LastFileSize);
+#endif
         if (!arg->data)
         {
             return ZUN_ERROR;
         }
         arg->unused_40 = NULL;
-        for (i = 0; i < REPLAY_STAGE_COUNT; i++)
+        const auto &header = arg->data->head;
+        u32 end = header.replaySize;
+        for (i = REPLAY_STAGE_COUNT - 1; i >= 0; --i)
         {
-            arg->stageReplayDataSize[i] = 0;
-            arg->stageFpsDataSize[i] = 0;
-            if (arg->data->head.stageReplayDataOffsets[i] != 0)
-            {
-                if (i < 6 && arg->data->head.stageReplayDataOffsets[i + 1] != 0)
-                {
-                    arg->stageReplayDataSize[i] = arg->data->head.stageReplayDataOffsets[i + 1] -
-                                                  arg->data->head.stageReplayDataOffsets[i];
-                }
-                else
-                {
-                    arg->stageReplayDataSize[i] = arg->data->head.stageFpsDataOffsets[i] -
-                                                  arg->data->head.stageReplayDataOffsets[i];
-                }
-                if (i < 6 && arg->data->head.stageFpsDataOffsets[i + 1] != 0)
-                {
-                    arg->stageFpsDataSize[i] = arg->data->head.stageFpsDataOffsets[i + 1] -
-                                               arg->data->head.stageFpsDataOffsets[i];
-                }
-                else
-                {
-                    arg->stageFpsDataSize[i] = arg->data->head.sizeWithoutHeader +
-                                               sizeof(ReplayHeader) -
-                                               arg->data->head.stageFpsDataOffsets[i];
-                }
-            }
-
-            if (arg->data->head.stageReplayDataOffsets[i] != 0)
-            {
-                arg->data->stageReplayData[i] =
-                    (StageReplayData *)(arg->data->head.stageReplayDataOffsets[i] +
-                                        arg->data->rawData);
-            }
-            if (arg->data->head.stageFpsDataOffsets[i] != 0)
-            {
-                arg->data->stageFpsData[i] =
-                    (i8 *)(arg->data->head.stageFpsDataOffsets[i] + arg->data->rawData);
-            }
+            if (!header.stageFpsDataOffsets[i])
+                continue;
+            arg->stageFpsDataPointers[i] = (i8 *)(arg->data->rawData + end);
+            arg->stageFpsDataSize[i] = end - header.stageFpsDataOffsets[i];
+            end = header.stageFpsDataOffsets[i];
+        }
+        for (i = REPLAY_STAGE_COUNT - 1; i >= 0; --i)
+        {
+            if (!header.stageReplayDataOffsets[i])
+                continue;
+            arg->replayInputsByStage[i] = (ReplayDataInput *)(arg->data->rawData + end);
+            arg->stageReplayDataSize[i] = end - header.stageReplayDataOffsets[i];
+            end = header.stageReplayDataOffsets[i];
         }
     }
     i = g_GameManager.currentStage - 1;
@@ -445,6 +511,10 @@ ZunResult ReplayManager::AddedCallbackPlayback(ReplayManager *arg)
 
 ZunResult ReplayManager::DeletedCallback(ReplayManager *arg)
 {
+#ifdef __3DS__
+    if (arg->action == REPLAY_MANAGER_ACTION_PLAY && !Ctr::SetReplaySettings(nullptr))
+        g_Supervisor.curState = SUPERVISOR_STATE_EXIT_ERROR;
+#endif
     g_Chain.Cut(arg->drawChain);
     arg->drawChain = NULL;
     if (arg->calcChain2)
@@ -545,8 +615,7 @@ ZunResult ReplayManager::RegisterChain(i32 action, const char *replayFilename)
             AddedCallbackRecord(g_ReplayManager);
             break;
         case REPLAY_MANAGER_ACTION_PLAY:
-            AddedCallbackPlayback(g_ReplayManager);
-            break;
+            return AddedCallbackPlayback(g_ReplayManager);
         }
     }
     return ZUN_SUCCESS;
@@ -556,10 +625,11 @@ void ReplayManager::StopRecording()
 {
     ReplayManager *mgr = g_ReplayManager;
 
-    if (mgr)
+    if (mgr && mgr->action == REPLAY_MANAGER_ACTION_RECORD && !mgr->stopped && !mgr->recordingOverflow)
     {
+        mgr->stopped = true;
         mgr->replayInputs++;
-        mgr->replayInputs->frameNum = 0;
+        *mgr->replayInputs = {};
         i32 stage = g_GameManager.currentStage - 1;
         if (stage >= REPLAY_STAGE_COUNT) // PHANTASMSTAGE
         {
@@ -569,149 +639,127 @@ void ReplayManager::StopRecording()
     }
 }
 
-void ReplayManager::SaveReplay(const char *filename, char *replayName)
+static bool WriteReplay(const char *filename, const ReplayHeader &header, const u8 *bytes, int size)
 {
-    u8 *curByte;
-    u8 obfOffset;
-    u8 *csumPtr;
-    i32 csum;
-    i32 replaySize;
-    SDL_IOStream *file;
-    ReplayFile replayCopy;
-    u8 *replayData;
-    i32 stageSize;
-    i32 compressedSize;
-    f32 slowdown;
-    u8 *lpBuffer;
-    ReplayManager *mgr;
-    i32 i;
+#ifdef __3DS__
+    mkdir("replay", 0777);
+    const std::string temporary = std::string(filename) + ".tmp";
+    FILE *file = std::fopen(temporary.c_str(), "wb");
+    if (!file)
+        return false;
+    bool ok = std::fwrite(&header, sizeof(header), 1, file) == 1 &&
+              std::fwrite(bytes, 1, size, file) == size && std::fflush(file) == 0;
+    if (std::fclose(file) != 0)
+        ok = false;
+    if (ok && std::rename(temporary.c_str(), filename) == 0)
+        return true;
+    std::remove(temporary.c_str());
+    return false;
+#else
+    SDL_IOStream *file = SDL_IOFromFile(filename, "wb");
+    if (!file)
+        return false;
+    const bool ok = SDL_WriteIO(file, &header, sizeof(header)) == sizeof(header) &&
+                    SDL_WriteIO(file, bytes, size) == size;
+    return SDL_CloseIO(file) && ok;
+#endif
+}
 
-    if (g_ReplayManager)
+bool ReplayManager::SaveReplay(const char *filename, char *replayName)
+{
+    auto *mgr = g_ReplayManager;
+    if (!mgr)
+        return false;
+    if (!filename)
     {
-        mgr = g_ReplayManager;
-        if (mgr->GetAction() == REPLAY_MANAGER_ACTION_RECORD)
-        {
-            if (!g_GameManager.practice && g_GameManager.difficulty < 4 &&
-                memcmp(&g_Supervisor.cfg, &mgr->data->data.cfg, sizeof(g_Supervisor.cfg)) != 0)
-            {
-                goto SKIP_WRITE;
-            }
-            if (mgr->data->data.cfg.slowMode)
-            {
-                goto SKIP_WRITE;
-            }
-            if (filename)
-            {
-                Supervisor::DebugPrint("info : Replay File write %s\n", filename);
-                replayData = (u8 *)malloc(0x100000);
-                replayCopy = *mgr->data;
-                StopRecording();
-                i = g_GameManager.currentStage - 1;
-                if (i >= REPLAY_STAGE_COUNT) // PHANTASMSTAGE
-                {
-                    i = 6; // EXTRASTAGE
-                }
-                mgr->data->stageReplayData[i]->score = g_GameManager.globals->score;
-                replaySize = sizeof(ReplayHeader);
-                replaySize += sizeof(ReplayData);
-                for (i = 0; i < REPLAY_STAGE_COUNT; i++)
-                {
-                    if (mgr->data->stageReplayData[i])
-                    {
-                        stageSize =
-                            (u8 *)mgr->replayInputsByStage[i] - (u8 *)mgr->data->stageReplayData[i];
-                        memcpy((StageReplayData *)(replayData + replaySize - sizeof(ReplayHeader)),
-                               mgr->data->stageReplayData[i], stageSize);
-                        replayCopy.head.stageReplayDataOffsets[i] = replaySize;
-                        replaySize += stageSize;
-                    }
-                }
-                for (i = 0; i < REPLAY_STAGE_COUNT; i++)
-                {
-                    if (mgr->data->stageFpsData[i])
-                    {
-                        stageSize =
-                            (u8 *)mgr->stageFpsDataPointers[i] - (u8 *)mgr->data->stageFpsData[i];
-                        memcpy((StageReplayData *)(replayData + replaySize - sizeof(ReplayHeader)),
-                               mgr->data->stageFpsData[i], stageSize);
-                        replayCopy.head.stageFpsDataOffsets[i] = replaySize;
-                        replaySize += stageSize;
-                    }
-                }
-                replayCopy.data.score = g_GameManager.globals->guiScore;
-                slowdown =
-                    (g_Supervisor.framerateMultiplier / g_Supervisor.fpsAccumulator - 0.5f) * 2.0f;
-                if (slowdown < 0.0f)
-                {
-                    slowdown = 0.0f;
-                }
-                else if (slowdown >= 1.0f)
-                {
-                    slowdown = 1.0f;
-                }
-                replayCopy.data.slowdownRate = (1.0f - slowdown) * 100.0f;
-                replayCopy.head.replaySize = replaySize;
-                strcpy(replayCopy.data.name, replayName);
-                ResultScreen::GetDate(replayCopy.data.date);
-                replayCopy.head.key = g_Rng.GetRandomU16InRange(128) + 64;
-                replayCopy.data.rngValue3 = g_Rng.GetRandomU16InRange(256);
-                replayCopy.head.rngValue1 = g_Rng.GetRandomU16InRange(256);
-                replayCopy.data.slowdownRate2 = replayCopy.data.slowdownRate + 1.12f;
-                replayCopy.data.slowdownRate3 = replayCopy.data.slowdownRate + 2.34f;
-                replayCopy.data.magic30 = 30;
-                memcpy(replayData, &replayCopy.data.rngValue3, sizeof(ReplayData));
-                Supervisor::DebugPrint("info : original size %d\n", replaySize);
-                replayCopy.head.sizeWithoutHeader = replaySize - sizeof(ReplayHeader);
-                lpBuffer = Lzss::Compress(replayData, replayCopy.head.sizeWithoutHeader,
-                                          &replayCopy.head.compressedSize);
-                free(replayData);
-                compressedSize = replayCopy.head.compressedSize;
-                csumPtr = &replayCopy.head.key;
-                csum = 0x3f000318;
-                for (i = 0; i < sizeof(ReplayHeader) - offsetof(ReplayHeader, key); i++, csumPtr++)
-                {
-                    csum += *csumPtr;
-                }
-                csumPtr = lpBuffer;
-                for (i = 0; i < compressedSize; i++, csumPtr++)
-                {
-                    csum += *csumPtr;
-                }
-                replayCopy.head.checksum = csum;
-                curByte = (u8 *)&replayCopy.head.replaySize;
-                obfOffset = replayCopy.head.key;
-                for (i = 0; i < sizeof(ReplayHeader) - offsetof(ReplayHeader, replaySize);
-                     i++, curByte++)
-                {
-                    *curByte += obfOffset;
-                    obfOffset += 7;
-                }
-                curByte = lpBuffer;
-                for (i = 0; i < compressedSize; i++, curByte++)
-                {
-                    *curByte += obfOffset;
-                    obfOffset += 7;
-                }
-                file = SDL_IOFromFile(filename, "wb");
-                if (file)
-                {
-                    SDL_WriteIO(file, &replayCopy, sizeof(ReplayHeader));
-                    SDL_WriteIO(file, lpBuffer, compressedSize);
-                    SDL_CloseIO(file);
-                    Supervisor::DebugPrint("info : Size %d -> %d\n", replaySize,
-                                           compressedSize + sizeof(ReplayHeader));
-                    free(lpBuffer);
-                }
-            }
-        SKIP_WRITE:
-            for (i = 0; i < REPLAY_STAGE_COUNT; i++)
-            {
-                SAFE_FREE(g_ReplayManager->data->stageReplayData[i]);
-                SAFE_FREE(g_ReplayManager->data->stageFpsData[i]);
-            }
-        }
-        g_Chain.Cut(g_ReplayManager->calcChain);
+        g_Chain.Cut(mgr->calcChain);
+        return true;
     }
+    if (mgr->action != REPLAY_MANAGER_ACTION_RECORD || mgr->recordingOverflow ||
+        mgr->data->data.cfg.slowMode || !replayName)
+        return false;
+    if (!g_GameManager.practice && g_GameManager.difficulty < 4 &&
+        memcmp(&g_Supervisor.cfg, &mgr->data->data.cfg, sizeof(g_Supervisor.cfg)) != 0)
+        return false;
+
+    StopRecording();
+    auto header = mgr->data->head;
+    auto data = mgr->data->data;
+    header.replaySize = sizeof(header) + sizeof(data);
+    for (int i = 0; i < REPLAY_STAGE_COUNT; ++i)
+    {
+        if (const auto *stage = mgr->data->stageReplayData[i])
+        {
+            header.stageReplayDataOffsets[i] = header.replaySize;
+            mgr->stageReplayDataSize[i] = offsetof(StageReplayData, replayInputs) +
+                (mgr->replayInputsByStage[i] - stage->replayInputs) * sizeof(ReplayDataInput);
+            header.replaySize += mgr->stageReplayDataSize[i];
+        }
+    }
+    for (int i = 0; i < REPLAY_STAGE_COUNT; ++i)
+    {
+        if (const auto *fps = mgr->data->stageFpsData[i])
+        {
+            header.stageFpsDataOffsets[i] = header.replaySize;
+            mgr->stageFpsDataSize[i] = mgr->stageFpsDataPointers[i] - fps;
+            header.replaySize += mgr->stageFpsDataSize[i];
+        }
+    }
+    header.sizeWithoutHeader = header.replaySize - sizeof(header);
+    auto *payload = (u8 *)malloc(header.sizeWithoutHeader);
+    if (!payload)
+        return false;
+    const int last = std::min(int(g_GameManager.currentStage) - 1, REPLAY_STAGE_COUNT - 1);
+    for (int i = 0; i < REPLAY_STAGE_COUNT; ++i)
+    {
+        if (!mgr->data->stageReplayData[i])
+            continue;
+        auto *stage = payload + (header.stageReplayDataOffsets[i] - sizeof(header));
+        memcpy(stage, mgr->data->stageReplayData[i], mgr->stageReplayDataSize[i]);
+        if (i == last)
+            memcpy(stage, &g_GameManager.globals->score, sizeof(StageReplayData::score));
+        memcpy(payload + (header.stageFpsDataOffsets[i] - sizeof(header)),
+               mgr->data->stageFpsData[i], mgr->stageFpsDataSize[i]);
+    }
+
+    data.score = g_GameManager.globals->guiScore;
+    const float speed = g_Supervisor.fpsAccumulator > 0 ?
+        (g_Supervisor.framerateMultiplier / g_Supervisor.fpsAccumulator - 0.5f) * 2.f : 1.f;
+    data.slowdownRate = (1.f - std::clamp(speed, 0.f, 1.f)) * 100.f;
+    data.slowdownRate2 = data.slowdownRate + 1.12f;
+    data.slowdownRate3 = data.slowdownRate + 2.34f;
+    data.magic30 = 30;
+    SDL_strlcpy(data.name, replayName, sizeof(data.name));
+    ResultScreen::GetDate(data.date);
+    Rng rng = g_Rng;
+    header.key = rng.GetRandomU16InRange(128) + 64;
+    data.rngValue3 = rng.GetRandomU16InRange(256);
+    header.rngValue1 = rng.GetRandomU16InRange(256);
+    memcpy(payload, &data, sizeof(data));
+    auto *compressed = Lzss::Compress(payload, header.sizeWithoutHeader, &header.compressedSize);
+    free(payload);
+    if (!compressed)
+        return false;
+
+    // The on-disk header includes encrypted sizes. Keep the byte count for writing.
+    const int size = header.compressedSize;
+    auto *bytes = reinterpret_cast<u8 *>(&header);
+    header.checksum = 0x3f000318;
+    for (size_t i = offsetof(ReplayHeader, key); i < sizeof(header); ++i)
+        header.checksum += bytes[i];
+    for (int i = 0; i < size; ++i)
+        header.checksum += compressed[i];
+    u8 key = header.key;
+    for (size_t i = offsetof(ReplayHeader, replaySize); i < sizeof(header); ++i, key += 7)
+        bytes[i] += key;
+    for (int i = 0; i < size; ++i, key += 7)
+        compressed[i] += key;
+
+    const bool saved = WriteReplay(filename, header, compressed, size);
+    free(compressed);
+    if (saved)
+        g_Chain.Cut(mgr->calcChain);
+    return saved;
 }
 
 void ReplayManager::SaveReplay2(const char *filename)

@@ -138,17 +138,7 @@ void ItemManager::OnUpdate()
 
     bool alwaysCollect = false;
 #ifdef __3DS__
-    if (g_GameManager.replay || g_GameManager.demo)
-    {
-        const int stage = std::clamp(int(g_GameManager.currentStage) - 1, 0, REPLAY_STAGE_COUNT - 1);
-        const auto *record = g_ReplayManager && g_ReplayManager->data
-                                 ? g_ReplayManager->data->stageReplayData[stage] : nullptr;
-        alwaysCollect = record && record->unused_28 == StageReplayData::AlwaysCollect;
-    }
-    else
-    {
-        alwaysCollect = Ctr::settings.autoCollect;
-    }
+    alwaysCollect = Ctr::EffectiveSettings().autoCollect;
 #endif
     item = this->items;
     ZunVec3 grabItemSize(g_Player.shooterData->itemCollectRadius,

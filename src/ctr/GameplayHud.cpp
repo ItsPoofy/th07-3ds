@@ -365,7 +365,7 @@ void DrawReturn(bool top, float left, float width)
         snprintf(number,sizeof(number),"%d",seconds);
         const float advance = std::min(13.f,(width-16)/13);
         const float center = left + width*.5f;
-        if (settings.english)
+        if (EffectiveSettings().english)
         {
             Label("Back in", center - 12, 109, false, false, 1, alpha);
             Figures(number, center + 24, 113, 1, alpha);
@@ -376,7 +376,7 @@ void DrawReturn(bool top, float left, float width)
         return;
     }
     C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,217*alpha/255));
-    if (settings.english)
+    if (EffectiveSettings().english)
     {
         const char *choices[] = {"Retry Spell Card", "Practice Settings", "Return to Title"};
         for (int i = 0; i < 3; ++i)

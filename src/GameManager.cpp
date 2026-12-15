@@ -505,6 +505,11 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     u32 size;
 
     Touch::ResetRunUsage();
+#ifdef __3DS__
+    // Player::RegisterChain loads the sprite sheet before replay input starts.
+    if (arg->replay && !ReplayManager::PreparePlayback())
+        return ZUN_ERROR;
+#endif
 
     g_GameWindow.ResetAccumulator();
     g_Supervisor.checkTiming = FALSE;
@@ -742,7 +747,8 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     if (g_GameManager.replay)
     {
         arg->InitializeRank();
-        ReplayManager::RegisterChain(TRUE, g_GameManager.replayFilename);
+        if (ReplayManager::RegisterChain(TRUE, g_GameManager.replayFilename) != ZUN_SUCCESS)
+            return ZUN_ERROR;
         oldSeed = g_Rng.seed;
         arg->RegenerateGameIntegrityCsum();
         g_Rng.seed = oldSeed;

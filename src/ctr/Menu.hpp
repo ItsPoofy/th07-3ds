@@ -25,6 +25,8 @@ struct Settings
     u8 english = 0;
 };
 extern Settings settings;
+const Settings &EffectiveSettings();
+bool SetReplaySettings(const Settings *options);
 void LoadSettings();
 void ReadButtons(u32 held, u32 down);
 bool DrawMenu(MainMenu &menu);

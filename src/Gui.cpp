@@ -376,7 +376,7 @@ u32 Gui::OnDraw(Gui *arg)
 #ifdef __3DS__
 static bool ShowEnglishSpell(AnmVm &line, int index, float &barLength)
 {
-    if (!Ctr::settings.english || !line.sprite)
+    if (!Ctr::EffectiveSettings().english || !line.sprite)
         return false;
 
     FILE *file = fopen(TH07_ASSET_ROOT "en/spells.bin", "rb");
@@ -1141,11 +1141,13 @@ ZunResult GuiImpl::RunMsg()
             }
             else
             {
+#ifndef __3DS__
                 if (g_GameManager.currentStage == PHANTASMSTAGE &&
                     g_GameManager.globals->score != g_ReplayManager->data->data.score)
                 {
                     ReplayManager::SaveReplay2(g_GameManager.replayFilename);
                 }
+#endif
                 g_Supervisor.curState = SUPERVISOR_STATE_REPLAY_END;
             }
             goto SKIP_TIME_INCREMENT;

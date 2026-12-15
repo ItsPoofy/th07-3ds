@@ -179,6 +179,12 @@ u8 *Lzss::Compress(u8 *src, i32 srcLen, i32 *outSize)
     }
 
 #define DEC_WRITE_BYTE(data)                                                                       \
+    if (u32(dstCursor - dst) >= decompressedSize)                                                  \
+    {                                                                                              \
+        if (allocated)                                                                             \
+            free(dst);                                                                             \
+        return nullptr;                                                                            \
+    }                                                                                              \
     *dstCursor++ = data;                                                                           \
     g_LzssDictionary[dictHead] = data;                                                             \
     dictHead = LZSS_DICTPOS_MOD(dictHead, 1);
@@ -233,6 +239,7 @@ u8 *Lzss::Decompress(u8 *src, i32 srcLen, u8 *dst, u32 decompressedSize)
     (void)checksum;
     i32 size = srcLen;
 
+    const bool allocated = dst == nullptr;
     if (dst == NULL)
     {
         dst = (u8 *)malloc(decompressedSize);
@@ -285,6 +292,12 @@ u8 *Lzss::Decompress(u8 *src, i32 srcLen, u8 *dst, u32 decompressedSize)
         DEC_READ_FLAG_BIT();
     }
 
+    if (u32(dstCursor - dst) != decompressedSize)
+    {
+        if (allocated)
+            free(dst);
+        return nullptr;
+    }
     return dst;
 }
 

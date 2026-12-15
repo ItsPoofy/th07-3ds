@@ -28,6 +28,12 @@ Use left and right to change difficulty, character, or shot type. The bottom row
 
 In Spell History, use up and down to select a card, left and right to change pages, and L and R to change the shot filter. The lower screen shows captures, attempts, capture rate, and the highest bonus.
 
+## Replays
+
+Choose one of 15 slots after a run and enter a name of up to eight characters. The game asks before overwriting a saved replay. The files are stored in `/3ds/th07/replay/` as `th7_01.rpy` through `th7_15.rpy`.
+
+New replays remember the Point of Collection setting, language, and player sprites for each stage. Your own settings return when playback ends.
+
 ## Music Room
 
 Use up and down to browse tracks and A to play a track. The lower screen shows the commentary and playback controls. Tap the timeline to seek.

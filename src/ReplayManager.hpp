@@ -101,9 +101,11 @@ enum ReplayManagerAction
 
 struct ReplayManager
 {
-    ReplayManager()
-    {
-    }
+    bool stopped = false;
+    bool recordingOverflow = false;
+#ifdef __3DS__
+    static bool PreparePlayback();
+#endif
 
     static ZunResult RegisterChain(ZunBool isDemo, const char *replayFilename);
 
@@ -115,7 +117,7 @@ struct ReplayManager
     static u32 OnUpdatePlaybackLowPrio(ReplayManager *arg);
     static u32 OnUpdateRng(ReplayManager *arg);
 
-    static void SaveReplay(const char *filename, char *replayName);
+    static bool SaveReplay(const char *filename, char *replayName);
     static void SaveReplay2(const char *filename);
     static void StopRecording();
     static ReplayFile *ValidateReplayData(ReplayFile *data, i32 size);

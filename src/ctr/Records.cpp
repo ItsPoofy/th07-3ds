@@ -44,6 +44,8 @@ struct View
     int card, step, cursor;
 };
 MainMenu *replays;
+ResultScreen *postGame;
+std::string playedPath;
 View previous;
 View currentView()
 {
@@ -90,7 +92,7 @@ void select()
 {
     g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
 }
-bool load(bool backdropOnly = false)
+bool load()
 {
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_LOCALIZED("records.bin"), "rb"),
                                                   fclose);
@@ -126,10 +128,6 @@ bool load(bool backdropOnly = false)
             return false;
         }
         C3D_TexFlush(texture);
-        if (backdropOnly)
-        {
-            break;
-        }
     }
     return true;
 }
@@ -414,10 +412,11 @@ void drawReplay(bool top, int step, int cursor)
         {
             mid("none", 136, 124);
         }
-        for (int i = idx / 11 * 11; i < std::min<int>(idx / 11 * 11 + 11, m.replayFilesNum); ++i)
+        const int first = std::clamp(idx - 5, 0, std::max(0, int(m.replayFilesNum) - 11));
+        for (int i = first; i < std::min<int>(first + 11, m.replayFilesNum); ++i)
         {
             const auto &d = m.replays[i].data;
-            int y = 70 + 15 * (i % 11);
+            int y = 70 + 15 * (i - first);
             if (i == idx)
             {
                 arrow(8, y);
@@ -556,6 +555,7 @@ bool Prepare(ScoreDat *data)
 static void Dismiss()
 {
     scores = nullptr;
+    postGame = nullptr;
     replays = nullptr;
     returning = musicActive = waitingForPanel = false;
     tapY = -1;
@@ -590,10 +590,108 @@ void Close()
     tiles.clear();
     Dismiss();
 }
-void OpenPostGame()
+void OpenPostGame(ResultScreen &screen)
 {
-    load(true);
+    if (load())
+        postGame = &screen;
 }
+
+void RememberPlayback(const char *path)
+{
+    playedPath = path;
+}
+
+static int SaveState()
+{
+    return postGame->resultScreenState == RESULT_STATE_EXITING ?
+        postGame->lastResultScreenState : postGame->resultScreenState;
+}
+
+bool ShowingReplaySave()
+{
+    if (!postGame)
+        return false;
+    const int state = SaveState();
+    return state >= RESULT_STATE_REPLAY_SAVE_PROMPT && state <= RESULT_STATE_REPLAY_OVERWRITE &&
+           (postGame->resultScreenState != RESULT_STATE_REPLAY_SAVE_PROMPT || postGame->frameTimer > 60);
+}
+
+void DrawReplaySave(bool top)
+{
+    const auto &screen = *postGame;
+    const int state = SaveState();
+
+    const bool question = state == RESULT_STATE_REPLAY_SAVE_PROMPT;
+    const bool unavailable = state == RESULT_STATE_REPLAY_CANNOT_SAVE;
+    const bool naming = state == RESULT_STATE_REPLAY_SAVING;
+    const int slot = std::clamp(int(screen.chosenReplayIdx), 0, 14);
+    background(top ? "replay" : "replayLower", top);
+    if (top)
+    {
+        tile("repLogo", 55, 14);
+        mid("Replay", 144, 30);
+        if (question || unavailable)
+            return;
+
+        tile("No", 58, 50, Rose);
+        tile("Name", 88, 50, Rose);
+        tile("Player", 158, 50, Rose);
+        tile("Score", 236, 50, Rose);
+        rule(58, 58, 330);
+        const int first = std::clamp(slot - 5, 0, 4);
+        for (int i = first; i < first + 11; ++i)
+        {
+            const int y = 70 + (i - first) * 15;
+            const u32 color = i == slot ? White : Dim;
+            if (i == slot)
+                arrow(49, y);
+            print(68, y, 10, color, 20, "%02d", i + 1);
+            const auto &file = screen.replays[i];
+            const bool preview = naming && i == slot;
+            if (!preview && file.head.magic != REPLAY_MAGIC)
+            {
+                text("--------", 88, y, 10, color, 64);
+                continue;
+            }
+            const auto &data = preview ? screen.defaultReplay.data : file.data;
+            print(120, y, 10, color, 64, "%-8.8s", preview ? screen.replayName : data.name);
+            mid(id("short", preview ? g_GameManager.shotTypeAndCharacter : data.shotType), 190, y, color);
+            print(282, y, 10, color, 94, "%9d0", data.score);
+        }
+        return;
+    }
+
+    if (unavailable)
+    {
+        print(160, 90, 14, White, 300, "Cannot save replay");
+        const char *reason = g_Supervisor.IsSlowMode() || g_Supervisor.timingBad ?
+            "Slow mode or unstable frame rate" :
+            (g_GameManager.globals->numRetries ? "A continue was used" : "Touch controls were used");
+        print(160, 114, 11, Rose, 304, "%s", reason);
+    }
+    else if (question || state == RESULT_STATE_REPLAY_OVERWRITE)
+    {
+        if (question)
+        {
+            print(160, 60, 16, White, 300, "Save");
+            print(160, 88, 14, White, 300, "Save replay?");
+        }
+        else
+            print(160, 76, 14, White, 300, "Overwrite No.%02d?", slot + 1);
+        print(100, 138, 15, screen.cursor == 0 ? Gold : Dim, 80, "Yes");
+        print(220, 138, 15, screen.cursor == 1 ? Gold : Dim, 80, "No");
+        arrow(screen.cursor == 0 ? 68 : 188, 138);
+    }
+    else
+    {
+        print(160, 76, 15, White, 300, "%s", naming ? "Replay name" : "Choose a slot");
+        const auto &file = screen.replays[slot];
+        const char *name = file.head.magic == REPLAY_MAGIC ? file.data.name : "--------";
+        print(160, 124, 17, White, 264, "%.8s", naming ? screen.replayName : name);
+        print(160, 148, 12, Dim, 264, "No.%02d", slot + 1);
+    }
+}
+
 bool DrawPostGameBackdrop()
 {
     if (!backdrops.data)
@@ -710,6 +808,10 @@ void Open(MainMenu &menu)
     replays = &menu;
     page = Replay;
     menu.chosenReplay = 0;
+    for (int i = 0; i < menu.replayFilesNum; ++i)
+        if (playedPath == menu.replayFilenames[i])
+            menu.chosenReplay = i;
+    playedPath.clear();
     menu.selectedStage = -1;
 }
 void Remember(int index, const ReplayFile &file)

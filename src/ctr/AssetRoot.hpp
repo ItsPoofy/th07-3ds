@@ -7,4 +7,4 @@
 #define TH07_ASSET_ROOT "sdmc:/3ds/th07/assets/"
 #endif
 
-#define TH07_LOCALIZED(name) (Ctr::settings.english ? TH07_ASSET_ROOT "en/" name : TH07_ASSET_ROOT name)
+#define TH07_LOCALIZED(name) (Ctr::EffectiveSettings().english ? TH07_ASSET_ROOT "en/" name : TH07_ASSET_ROOT name)

@@ -435,6 +435,9 @@ struct ResultScreen
     ScoreDat *scoreDat;
     i32 frameTimer;
     i32 resultScreenState;
+#ifdef __3DS__
+    i32 lastResultScreenState;
+#endif
     i32 stateStep;
     i32 cursor;
     i32 prevCursor;

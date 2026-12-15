@@ -22,7 +22,7 @@ Copy `../th07-build/th07.3dsx` to the SD card and follow the [installation instr
 
 ## Game assets
 
-The standard build reads converted assets from `/3ds/th07/assets/`. The converter takes `th07.dat` and `thbgm.dat` from your PC installation. Packaging the converter itself requires additional artwork, fonts, translations, and sprite resources kept outside this repository.
+The standard build reads converted assets from `/3ds/th07/assets/`. The converter takes `th07.dat` and `thbgm.dat` from your PC installation.
 
 For a local test build with embedded assets, configure a separate build directory and point `TH07_ASSET_DIR` at the folder created by the converter.
 
