@@ -4,23 +4,33 @@
 
 A Nintendo 3DS port of **Touhou Youyoumu ~ Perfect Cherry Blossom** with additional quality-of-life features, based on [some100/th07](https://github.com/some100/th07).
 
-You'll need the original Japanese PC game files.
+Designed for the **Nintendo 3DS and 2DS** family. You'll need the original Japanese PC game files.
 
 ## Features
 
 - **Custom Practice** lets you start at a stage section, boss attack, spell card, or specific frame.
-- Choose between the original 4:3 layout and two layouts with a larger playfield on the top screen.
-- Switch between Japanese and English, including dialogue, endings, spell names, and Music Room commentary.
-- Choose original or new player sprites.
-- Remap controls and toggle shooting and focus.
-- Collect items at the **Point of Collection** at max power or at any power.
-- Choose a boss health bar style and show the focus hitbox, rank, and FPS counter.
+- Original 4:3 layout and two layouts with a larger playfield on the top screen.
+- Original and new player sprites.
+- Toggle shooting and focus, plus remappable controls.
+- Adjustable **Point of Collection** behavior lets you collect at max power or at any power.
+- Optional circular boss health bars, focus hitbox indicator, rank display, and FPS counter.
+- English and Japanese language selection, including dialogue, endings, spell names, and Music Room commentary.
 
 See [new features and settings](docs/features.md).
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/title.png" width="260" alt="Perfect Cherry Blossom title screen" />
+  <img src="docs/screenshots/stage-1.png" width="260" alt="Reimu facing Cirno in Stage 1 on Normal difficulty" />
+  <img src="docs/screenshots/stage-4.png" width="260" alt="Stage 4 on Normal difficulty with the bottom-screen HUD" />
+</p>
+
+Screenshots taken in Azahar at 3× internal resolution.
+
 ## Requirements
 
-- A homebrew-enabled Nintendo 3DS or 2DS.
+- A homebrew-enabled 3DS or 2DS.
 - The original Japanese **Perfect Cherry Blossom 1.00b** with unmodified `th07.dat` and `thbgm.dat` files.
 - A Windows PC to run the asset converter.
 - DSP firmware dumped on your console for audio. See [3DS Hacks Guide](https://3ds.hacks.guide/finalizing-setup.html).

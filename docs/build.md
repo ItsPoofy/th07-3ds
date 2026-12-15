@@ -4,7 +4,7 @@
 
 Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the `3ds-dev` group, the 3DS portlibs for FreeType, JPEG, PNG, bzip2, and zlib, CMake, Ninja, and Python 3. Set `DEVKITPRO` and `DEVKITARM` to your SDK directories.
 
-Clone the repository with its SDL3, SDL3_image, and SDL3_ttf submodules.
+Clone the repository with the shared 3DS renderer, SDL3, SDL3_image, and SDL3_ttf submodules.
 
 ```sh
 git clone --recurse-submodules https://github.com/ItsPoofy/th07-3ds.git
