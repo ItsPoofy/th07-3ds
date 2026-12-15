@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActiveRange.hpp"
 #include "AnmVm.hpp"
 #include "Player.hpp"
 
@@ -81,5 +82,7 @@ struct ItemManager
     i32 activeItemCount;
     Item listHead;
     Item *listTail;
+    // Slots that may be in use. The manager is reset with memset, which empties it.
+    ActiveRange activeItems;
 };
 extern ItemManager g_ItemManager;

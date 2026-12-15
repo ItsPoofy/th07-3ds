@@ -1,11 +1,11 @@
 #include "Renderer.hpp"
-#include "TiledTexture.hpp"
+#include <touhou_ctr/TiledTexture.hpp>
 #include <algorithm>
 #include <bit>
 #include <cmath>
 namespace Ctr
 {
-using CtrTexture::TexelOffset;
+using TouhouCtr::TexelOffset;
 
 GfxTextureHandle Renderer::CreateTexture()
 {
@@ -62,6 +62,7 @@ void Renderer::SetTextureFilter()
     {
         C3D_TexSetFilter(&t, GPU_LINEAR, GPU_LINEAR);
         textureValid = false;
+        state.InvalidateTexture();
     }
 }
 void Renderer::SetTextureImage(u32 w, u32 h, PixelFormat, PixelDataType type, const void *data)
@@ -182,7 +183,7 @@ void Renderer::Upload(int x, int y, int w, int h, const void *pixels)
     {
         if ((x | w) % 8 == 0)
         {
-            CtrTexture::WriteRgbaTileRow(dest + TexelOffset(x, y + row, t.gpu.width), src, w);
+            TouhouCtr::WriteRgbaTileRow(dest + TexelOffset(x, y + row, t.gpu.width), src, w);
         }
         else
         {

@@ -15,6 +15,8 @@ union ZunColor {
 
     static ZunColor Lerp(ZunColor a, ZunColor b, f32 t)
     {
+        if (a.color == b.color || t == 1.f)
+            return b;
         ZunColor res;
         res.bytes.r = (u8)(a.bytes.r + (b.bytes.r - a.bytes.r) * t);
         res.bytes.g = (u8)(a.bytes.g + (b.bytes.g - a.bytes.g) * t);

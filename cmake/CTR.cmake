@@ -44,20 +44,14 @@ list(APPEND SOURCES src/ctr/Renderer.cpp src/ctr/Textures.cpp src/ctr/Display.cp
      src/ctr/SfxMixer.cpp src/ctr/SfxVoices.cpp src/ctr/MusicScreen.cpp src/ctr/Records.cpp)
 add_executable(th07 ${SOURCES})
 
-target_include_directories(th07 PRIVATE src src/pbg4 "${CMAKE_CURRENT_BINARY_DIR}/generated" "$ENV{DEVKITPRO}/portlibs/3ds/include")
+target_include_directories(th07 PRIVATE src src/pbg4 "$ENV{DEVKITPRO}/portlibs/3ds/include")
 target_compile_options(th07 PRIVATE -O3 -ffunction-sections -fdata-sections -fno-strict-aliasing)
 target_link_options(th07 PRIVATE -Wl,--gc-sections -Wl,-Map,th07.map)
 target_link_libraries(th07 PRIVATE SDL3_image::SDL3_image
     SDL3_ttf::SDL3_ttf SDL3::SDL3 citro2d citro3d freetype jpeg png bz2 z ctru m)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shader.hpp"
-    COMMAND "${CTR_PICASSO_EXE}" -o "${CMAKE_CURRENT_BINARY_DIR}/scene.shbin"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/ctr/scene.v.pica"
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_shader.py"
-        "${CMAKE_CURRENT_BINARY_DIR}/scene.shbin" "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shader.hpp"
-    DEPENDS src/ctr/scene.v.pica tools/embed_shader.py VERBATIM)
-target_sources(th07 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/scene_shader.hpp")
+add_subdirectory(external/touhou-3ds-renderer)
+# Vertex colors keep the D3D ARGB layout, and the shader swaps red and blue.
+touhou_ctr_add_sprite_shader(th07 COLOR bgra)
 ctr_generate_smdh(OUTPUT th07.smdh NAME "Touhou 7" DESCRIPTION "Perfect Cherry Blossom" AUTHOR "ItsPoofy" ICON "${CMAKE_CURRENT_SOURCE_DIR}/tools/icon/icon.png")
 option(TH07_EMBED_ASSETS "Embed prepared assets in an internal testing 3DSX" OFF)
 set(TH07_ASSET_DIR "${TH07_PRIVATE}/assets" CACHE PATH "Converter-generated TH07 assets")

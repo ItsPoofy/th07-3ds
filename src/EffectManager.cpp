@@ -499,6 +499,7 @@ Effect *EffectManager::SpawnEffect(i32 effectId, ZunVec3 *pos, i32 numParticles,
 
         effect->drawType = 0;
         effect->inUseFlag = 1;
+        liveSlots.Include(effect - effects);
         effect->effectId = (u8)effectId;
         effect->pos = *pos;
         g_AnmManager->SetAnmIdxAndExecuteScript(&effect->vm, g_EffectMapping[effectId].anmId);
@@ -564,6 +565,7 @@ Effect *EffectManager::SpawnMovingParticles(i32 effectId, ZunVec3 *pos, ZunVec3 
 
         effect->drawType = 0;
         effect->inUseFlag = 1;
+        liveSlots.Include(effect - effects);
         effect->effectId = effectId;
         effect->pos = *pos;
         g_AnmManager->SetAnmIdxAndExecuteScript(&effect->vm, g_EffectMapping[effectId].anmId);
@@ -608,6 +610,7 @@ Effect *EffectManager::SpawnSpecialEffect(i32 effectId, ZunVec3 *pos, i32 effect
     effect = &this->effects[effectIdx + MAX_NORMAL_EFFECTS];
     effect->drawType = 0;
     effect->inUseFlag = 1;
+    liveSlots.Include(effect - effects);
     effect->effectId = effectId;
     effect->pos = *pos;
     g_AnmManager->SetAnmIdxAndExecuteScript(&effect->vm, g_EffectMapping[effectId].anmId);
@@ -645,7 +648,8 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
     arg->layer1.next = NULL;
     arg->layer2.next = NULL;
     arg->layer3.next = NULL;
-    for (i = 0; i < MAX_EFFECTS; i++, effect++)
+    // Callbacks may spawn effects, so the end is reread to keep slot order.
+    for (i = arg->liveSlots.first, effect = arg->effects + i; (unsigned)i < arg->liveSlots.end; i++, effect++)
     {
         if (!effect->inUseFlag)
         {
@@ -702,6 +706,7 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
             arg->layerPtrs[2] = effect;
         }
     }
+    arg->liveSlots.Trim([&](unsigned slot) { return arg->effects[slot].inUseFlag; });
     arg->frameCounter++;
     if (arg->frameCounter % 300 == 100 && g_GameManager.CheckGameIntegrity())
     {

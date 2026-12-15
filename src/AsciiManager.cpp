@@ -69,8 +69,8 @@ u32 AsciiManager::OnUpdate(AsciiManager *arg)
 
     if (!g_GameManager.isInPauseMenu && !g_GameManager.isInRetryMenu)
     {
-        curPopup = arg->popups;
-        for (i = 0; i < ARRAY_SIZE_SIGNED(arg->popups); i++, curPopup++)
+        for (i = arg->activePopups.first, curPopup = arg->popups + i; (unsigned)i < arg->activePopups.end;
+             i++, curPopup++)
         {
             if (!curPopup->isInUse)
             {
@@ -85,6 +85,7 @@ u32 AsciiManager::OnUpdate(AsciiManager *arg)
                 curPopup->isInUse = 0;
             }
         }
+        arg->activePopups.Trim([&](unsigned slot) { return arg->popups[slot].isInUse; });
     }
     else if (g_GameManager.isInPauseMenu)
     {
@@ -140,6 +141,7 @@ void AsciiManager::InitializeVms()
     memset(&this->pauseMenu, 0, sizeof(PauseMenu));
     memset(&this->retryMenu, 0, sizeof(RetryMenu));
     memset(&this->popups, 0, sizeof(this->popups));
+    this->activePopups = {};
     this->numStrings = 0;
     this->isGui = FALSE;
     this->isSelected = FALSE;
@@ -418,6 +420,7 @@ void AsciiManager::CreatePopup1(ZunVec3 *pos, i32 value, u32 color)
     }
     popup = this->popups + this->nextPopupIndex1;
     popup->isInUse = 1;
+    activePopups.Include(this->nextPopupIndex1);
     characterCount = 0;
     if (value >= 0)
     {
@@ -456,6 +459,7 @@ void AsciiManager::CreatePopup2(ZunVec3 *pos, i32 value, u32 color)
     }
     popup = &this->popups[this->nextPopupIndex2 + MAX_POPUP1];
     popup->isInUse = 1;
+    activePopups.Include(this->nextPopupIndex2 + MAX_POPUP1);
     characterCount = 0;
     if (value >= 0)
     {
@@ -1146,7 +1150,7 @@ void AsciiManager::DrawPopups()
     }
     g_Supervisor.gfxDevice->SetDepthFunc(DEPTH_FUNC_ALWAYS);
 
-    for (i = 0; i < ARRAY_SIZE_SIGNED(this->popups); i++, popup++)
+    for (i = activePopups.first, popup = this->popups + i; (unsigned)i < activePopups.end; i++, popup++)
     {
         if (!popup->isInUse)
         {

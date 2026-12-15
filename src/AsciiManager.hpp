@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActiveRange.hpp"
 #include "AnmVm.hpp"
 #include "ZunResult.hpp"
 #include "ZunTimer.hpp"
@@ -192,6 +193,8 @@ struct AsciiManager
     RetryMenu retryMenu;
     AnmVm vm;
     AsciiManagerPopup popups[MAX_POPUP1 + MAX_POPUP2];
+    // Popup slots that may be in use.
+    ActiveRange activePopups;
 };
 
 extern AsciiManager g_AsciiManager;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActiveRange.hpp"
 #include "AnmVm.hpp"
 #include "ZunMath.hpp"
 #include "ZunResult.hpp"
@@ -101,6 +102,8 @@ struct EffectManager
     Effect layer3;
     Effect *layerPtrs[4];
     i32 frameCounter;
+    // Effect slots that may be in use. Reset() clears it with the rest of the manager.
+    ActiveRange liveSlots;
 };
 
 extern EffectManager g_EffectManager;

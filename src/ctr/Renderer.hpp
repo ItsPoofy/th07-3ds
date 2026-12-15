@@ -3,15 +3,15 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include <deque>
+#include <touhou_ctr/FogTable.hpp>
+#include <touhou_ctr/QuadBatch.hpp>
+#include <touhou_ctr/StateCache.hpp>
+#include <touhou_ctr/SpriteVertex.hpp>
 
 namespace Ctr
 {
-struct Vertex
-{
-    ZunVec3 pos;
-    Float2 uv;
-    ZunColor diffuse;
-};
+using Vertex = TouhouCtr::BasicSpriteVertex<ZunVec3, Float2, ZunColor>;
+static_assert(TouhouCtr::IsSpriteVertex<Vertex>());
 struct Texture
 {
     C3D_Tex gpu{};
@@ -23,7 +23,8 @@ class Renderer final : public ZunGraphics
 {
     static constexpr unsigned Capacity = 49152;
     Vertex *arena{};
-    u16 *indices{};
+    TouhouCtr::QuadBatch quads;
+    TouhouCtr::StateCache state;
     unsigned cursor{}, batchStart{};
     C3D_RenderTarget *target{};
     C3D_Tex scene{};
@@ -45,33 +46,17 @@ class Renderer final : public ZunGraphics
     ZunColor factor{0xffffffff}, clearColor{}, fogColor{};
     u8 alpha{};
     float clearDepth = 1, nearFog{}, farFog{};
-    C3D_FogLut fog{};
+    TouhouCtr::FogTables fogTables;
     bool fogDirty = true;
     std::deque<Texture> textures{1};
     unsigned bound{};
     u64 segment = 1;
-    struct Pipeline
-    {
-        bool blend, alphaTest, depthTest, depthWrite;
-        DepthFunc depthFunc;
-        BlendMode source, destination;
-        TextureArg argument;
-        ColorOp rgb, alphaOp;
-        u32 factor;
-        u8 alphaRef;
-        bool textured;
-
-        bool operator==(const Pipeline &) const = default;
-    };
-    Pipeline applied{};
-    bool pipelineValid = false;
     unsigned appliedTexture = 0;
     bool textureValid = false;
-    bool fogActive = false;
-    u32 appliedFogColor = 0;
+    bool uvDirty = true;
+
     void Apply(bool screen, bool textured);
     void ApplyFog(bool screen);
-    void Bind(const Vertex *start);
     void SyncTexture(unsigned id);
     void Upload(int x, int y, int width, int height, const void *data);
 
@@ -94,7 +79,8 @@ class Renderer final : public ZunGraphics
     bool WideMenu() const { return wideMenu; }
 
     bool Init();
-    void DrawRing(C3D_Tex &texture, const Vertex *vertices, unsigned count);
+    void DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned count,
+                   const Float2 *centers, unsigned ringCount);
     C3D_Tex *PortraitTexture(GfxTextureHandle handle)
     {
         if (!handle.id || handle.id >= textures.size() || !textures[handle.id].gpu.data)

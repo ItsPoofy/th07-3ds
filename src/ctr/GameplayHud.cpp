@@ -7,7 +7,7 @@
 #include "Menu.hpp"
 #include "PortraitBlend.hpp"
 #include "Renderer.hpp"
-#include "TiledTexture.hpp"
+#include <touhou_ctr/TiledTexture.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -183,7 +183,7 @@ int PortraitInset(const C3D_Tex &texture, const AnmLoadedSprite &sprite, int lef
         int opaque = 0;
         for (int column = 0; column < width; ++column)
         {
-            const auto offset = CtrTexture::TexelOffset(x + column, y + row, texture.width);
+            const auto offset = TouhouCtr::TexelOffset(x + column, y + row, texture.width);
             const bool solid = texture.fmt == GPU_RGBA8 ?
                 (static_cast<const u32 *>(texture.data)[offset] & 255) >= 224 :
                 (static_cast<const u16 *>(texture.data)[offset] & 15) >= 14;

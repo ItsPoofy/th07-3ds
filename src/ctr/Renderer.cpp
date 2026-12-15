@@ -4,7 +4,8 @@
 #include <cmath>
 #include "GameplayHud.hpp"
 #include "Supervisor.hpp"
-#include "scene_shader.hpp"
+#include <touhou_ctr/SceneRaster.hpp>
+#include <touhou_ctr/sprite_shader.hpp>
 #include <algorithm>
 #include <memory>
 
@@ -36,7 +37,7 @@ bool Renderer::Init()
     C3D_TexSetFilter(&scene, GPU_LINEAR, GPU_LINEAR);
     C3D_TexSetWrap(&scene, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     target = C3D_RenderTargetCreateFromTex(&scene, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH24);
-    shader = DVLB_ParseFile((u32 *)scene_shader, sizeof(scene_shader));
+    shader = DVLB_ParseFile((u32 *)touhou_ctr_sprite_shader, sizeof(touhou_ctr_sprite_shader));
     if (!target || !shader)
     {
         return false;
@@ -46,15 +47,9 @@ bool Renderer::Init()
     clip = shaderInstanceGetUniformLocation(program.vertexShader, "clipRows");
     uv = shaderInstanceGetUniformLocation(program.vertexShader, "textureRows");
     arena = (Vertex *)linearAlloc(Capacity * sizeof(Vertex));
-    indices = (u16 *)linearAlloc(Capacity / 4 * 6 * sizeof(u16));
-    if (!arena || !indices || clip < 0 || uv < 0)
+    if (!arena || !quads.Initialize(arena) || clip < 0 || uv < 0)
     {
         return false;
-    }
-    constexpr unsigned corners[] = {0, 1, 2, 1, 2, 3};
-    for (unsigned i = 0; i < Capacity / 4 * 6; ++i)
-    {
-        indices[i] = i / 6 * 4 + corners[i % 6];
     }
     for (auto &m : matrices)
     {
@@ -91,7 +86,7 @@ void Renderer::Exit()
         shaderProgramFree(&program);
         DVLB_Free(shader);
     }
-    linearFree(indices);
+    quads.Shutdown();
     linearFree(arena);
     C3D_Fini();
     gfxExit();
@@ -114,9 +109,11 @@ void Renderer::BeginFrame()
     cursor = 0;
     wideMenu = clipResult = false;
     dirty = true;
-    pipelineValid = false;
     textureValid = false;
-    fogActive = false;
+    // FrameBegin follows citro2d composition, which changes citro3d state directly.
+    state.Invalidate();
+    quads.Invalidate();
+    fogDirty = true;
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
     C3D_FrameDrawOn(target);
     C3D_BindProgram(&program);
@@ -203,13 +200,12 @@ void Renderer::BeginGameplayUi()
         auto *env = C3D_GetTexEnv(0);
         C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR);
         C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-        Bind(arena + cursor);
-        C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, 4);
+        quads.DrawArrays(GPU_TRIANGLE_STRIP, cursor, 4);
         cursor += 4;
+        state.Invalidate();
     }
     gameplayUi = true;
     dirty = true;
-    pipelineValid = false;
 }
 
 void Renderer::Clear(u32 bits)
@@ -248,6 +244,11 @@ void Renderer::SetTransformMatrix(TransformMatrix index, const ZunMatrix &m)
         return;
     }
     matrices[index] = m;
+    if (index == MATRIX_TEXTURE)
+    {
+        uvDirty = true;
+        return;
+    }
     dirty = true;
     if (index == MATRIX_PROJECTION)
     {
@@ -256,46 +257,25 @@ void Renderer::SetTransformMatrix(TransformMatrix index, const ZunMatrix &m)
 }
 void Renderer::ApplyFog(bool screen)
 {
-    bool active = enabled[CAPS_FOG] && !screen && farFog > nearFog;
-    if (active == fogActive && (!active || (!fogDirty && appliedFogColor == fogColor.color)))
-    {
-        return;
-    }
-    fogActive = active;
-    appliedFogColor = fogColor.color;
-    C3D_FogGasMode(active ? GPU_FOG : GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
+    const bool active = enabled[CAPS_FOG] && !screen && farFog > nearFog;
+    state.SetFog(active);
     if (!active)
     {
         return;
     }
     if (fogDirty)
     {
-        float data[256], previous = 0;
+        // The depth buffer covers the whole 0-1 range.
         const auto &p = matrices[MATRIX_PROJECTION].m;
-        for (int i = 0; i <= 128; i++)
-        {
-            const float z = i / 64.f - 1;
-            const float distance = std::abs((p[3][2] - z * p[3][3]) / (z * p[2][3] - p[2][2]));
-            const float value = std::clamp((farFog - distance) / (farFog - nearFog), 0.f, 1.f);
-            if (i < 128)
-            {
-                data[i] = value;
-            }
-            if (i)
-            {
-                data[i + 127] = value - previous;
-            }
-            previous = value;
-        }
-        FogLut_FromArray(&fog, data);
+        C3D_FogLutBind(&fogTables.For({p[2][2], p[2][3], p[3][2], p[3][3], 0, 1, nearFog, farFog}));
         fogDirty = false;
     }
-    C3D_FogLutBind(&fog);
-    C3D_FogColor(C2D_Color32(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
+    state.SetFogColor(C2D_Color32(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
 }
 void Renderer::Apply(bool screen, bool textured)
 {
-    const bool transformChanged = dirty || screen != lastScreen ||
+    const bool screenChanged = screen != lastScreen;
+    const bool transformChanged = dirty || screenChanged ||
                                   (clipResult && textured != (appliedTexture != 0));
     if (transformChanged)
     {
@@ -309,14 +289,11 @@ void Renderer::Apply(bool screen, bool textured)
                 v.x += 80;
         }
         const float scale = gameplayUi ? 1.f : worldScale;
-        const int bottom = 480 - v.y - v.height;
-        const int x = std::lround(v.x * scale);
-        const int y = std::lround(bottom * scale);
-        const int width = std::max(1, int(std::lround(v.width * scale)));
-        const int height = std::max(1, int(std::lround(v.height * scale)));
-        const int left = x + (gameplayUi ? UiLeft : 0);
-        C3D_SetViewport(left, y, width, height);
-        C3D_SetScissor(GPU_SCISSOR_NORMAL, left, y, left + width, y + height);
+        const auto x = TouhouCtr::RasterizeAxis(v.x, v.width, scale, 1);
+        const auto y = TouhouCtr::RasterizeAxis(480 - v.y - v.height, v.height, scale, 1);
+        const int left = x.origin + (gameplayUi ? UiLeft : 0);
+        state.SetViewport(left, y.origin, x.extent, y.extent);
+        state.SetScissor(left, y.origin, left + x.extent, y.origin + y.extent);
         ZunMatrix m;
         if (screen)
         {
@@ -331,18 +308,15 @@ void Renderer::Apply(bool screen, bool textured)
             m = matrices[MATRIX_MODEL] * matrices[MATRIX_VIEW] * matrices[MATRIX_PROJECTION];
         }
         // Preserve fractional placement when rounding the native viewport.
-        const float sx = v.width * scale / width, sy = v.height * scale / height;
-        const float dx = 2 * (v.x * scale - x) / width + sx - 1;
-        const float dy = 2 * (bottom * scale - y) / height + sy - 1;
         for (auto &row : m.m)
         {
-            row[0] = row[0] * sx + row[3] * dx;
-            row[1] = row[1] * sy + row[3] * dy;
+            row[0] = row[0] * x.clipScale + row[3] * x.clipOffset;
+            row[1] = row[1] * y.clipScale + row[3] * y.clipOffset;
             row[2] = (row[2] - row[3]) * 0.5f;
         }
         for (int r = 0; r < 4; r++)
         {
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, clip + r, m.m[0][r], m.m[1][r], m.m[2][r], m.m[3][r]);
+            state.SetClipRow(clip, r, FVec4_New(m.m[0][r], m.m[1][r], m.m[2][r], m.m[3][r]));
         }
         dirty = false;
         lastScreen = screen;
@@ -351,64 +325,46 @@ void Renderer::Apply(bool screen, bool textured)
     textured = textured && bound && tex.gpu.data;
     const unsigned textureId = textured ? bound : 0;
     const bool textureChanged = !textureValid || appliedTexture != textureId;
-    if (textured && (textureChanged || transformChanged))
+    if (textured && (textureChanged || screenChanged || uvDirty))
     {
         tex.lastSampled = segment;
         const float sx = float(tex.width) / tex.gpu.width, sy = float(tex.height) / tex.gpu.height;
         const auto &t = matrices[MATRIX_TEXTURE].m;
         if (screen)
         {
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, uv, sx, 0, 0, 0);
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, uv + 1, 0, -sy, 0, 1);
+            state.SetTextureRows(uv, FVec4_New(sx, 0, 0, 0), FVec4_New(0, -sy, 0, 1));
         }
         else
         {
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, uv, t[0][0] * sx, t[1][0] * sx, t[2][0] * sx, 0);
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, uv + 1, -t[0][1] * sy, -t[1][1] * sy, -t[2][1] * sy,
-                          1);
+            state.SetTextureRows(uv, FVec4_New(t[0][0] * sx, t[1][0] * sx, t[2][0] * sx, 0),
+                                 FVec4_New(-t[0][1] * sy, -t[1][1] * sy, -t[2][1] * sy, 1));
         }
+        uvDirty = false;
     }
     if (textureChanged)
     {
-        C3D_TexBind(0, textured ? &tex.gpu : nullptr);
+        state.SetTexture(textured ? &tex.gpu : nullptr);
         appliedTexture = textureId;
         textureValid = true;
     }
     ApplyFog(screen);
-    const Pipeline next{enabled[CAPS_BLEND], enabled[CAPS_ALPHA_TEST], enabled[CAPS_DEPTH_TEST],
-                        depthWrite, depthFunc, source, destination, argument, ops[0], ops[1],
-                        factor.color, alpha, textured};
-    if (pipelineValid && next == applied)
-    {
-        return;
-    }
-    applied = next;
-    pipelineValid = true;
-    auto *env = C3D_GetTexEnv(0);
     const auto c = factor.bytes;
-    C3D_TexEnvColor(env,
-                    argument == TEX_ARG_TEXTURE ? 0xffffffff : C2D_Color32(c.r, c.g, c.b, c.a));
-    auto arg = argument == TEX_ARG_DIFFUSE ? GPU_PRIMARY_COLOR : GPU_CONSTANT;
-    for (int i = 0; i < 2; i++)
-    {
-        auto mode = i ? C3D_Alpha : C3D_RGB;
-        auto op = textured ? ops[i] : COLOR_OP_DISABLE;
-        C3D_TexEnvSrc(env, mode, op == COLOR_OP_DISABLE ? arg : GPU_TEXTURE0, arg);
-        auto func = GPU_REPLACE;
-        if (op == COLOR_OP_ADD)
-        {
-            func = GPU_ADD;
-        }
-        if (op == COLOR_OP_MODULATE)
-        {
-            func = GPU_MODULATE;
-        }
-        C3D_TexEnvFunc(env, mode, func);
-    }
-    C3D_AlphaTest(enabled[CAPS_ALPHA_TEST], GPU_GEQUAL, alpha);
-    C3D_DepthTest(enabled[CAPS_DEPTH_TEST],
-                  depthFunc == DEPTH_FUNC_ALWAYS ? GPU_ALWAYS : GPU_LEQUAL,
-                  depthWrite && enabled[CAPS_DEPTH_TEST] ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
+    const auto arg = argument == TEX_ARG_DIFFUSE ? GPU_PRIMARY_COLOR : GPU_CONSTANT;
+    const auto stage = [&](ColorOp op) {
+        op = textured ? op : COLOR_OP_DISABLE;
+        return std::pair{op == COLOR_OP_DISABLE ? arg : GPU_TEXTURE0,
+                         op == COLOR_OP_ADD        ? GPU_ADD
+                         : op == COLOR_OP_MODULATE ? GPU_MODULATE
+                                                   : GPU_REPLACE};
+    };
+    const auto [rgbSource, rgbFunction] = stage(ops[0]);
+    const auto [alphaSource, alphaFunction] = stage(ops[1]);
+    state.SetCombiner({rgbSource, arg, alphaSource, arg, rgbFunction, alphaFunction,
+                       argument == TEX_ARG_TEXTURE ? 0xffffffff : C2D_Color32(c.r, c.g, c.b, c.a)});
+    state.SetAlphaTest(enabled[CAPS_ALPHA_TEST], GPU_GEQUAL, alpha);
+    state.SetDepthTest(enabled[CAPS_DEPTH_TEST],
+                       depthFunc == DEPTH_FUNC_ALWAYS ? GPU_ALWAYS : GPU_LEQUAL,
+                       depthWrite && enabled[CAPS_DEPTH_TEST] ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
     auto src = enabled[CAPS_BLEND] && source == BLEND_ALPHA ? GPU_SRC_ALPHA : GPU_ONE;
     auto dst = GPU_ZERO;
     if (enabled[CAPS_BLEND] && destination != BLEND_NONE)
@@ -417,13 +373,7 @@ void Renderer::Apply(bool screen, bool textured)
     }
     // Accumulate coverage independently. Additive effects contribute light only.
     const auto alphaSrc = gameplayUi ? (dst == GPU_ONE ? GPU_ZERO : GPU_ONE) : src;
-    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, src, dst, alphaSrc, dst);
-}
-void Renderer::Bind(const Vertex *start)
-{
-    auto *buf = C3D_GetBufInfo();
-    BufInfo_Init(buf);
-    BufInfo_Add(buf, start, sizeof(Vertex), 3, 0x210);
+    state.SetBlend(src, dst, alphaSrc, dst);
 }
 bool Renderer::PushQuad(const VertexTex1DiffuseXyzrhw *v)
 {
@@ -448,8 +398,7 @@ void Renderer::DrawQuads(u32 count)
         return;
     }
     Apply(true, true);
-    Bind(arena + batchStart);
-    C3D_DrawElements(GPU_TRIANGLES, count * 6, C3D_UNSIGNED_SHORT, indices);
+    quads.Draw(batchStart, count);
 }
 void Renderer::DrawPrimitive(PrimitiveType type, i32 first, i32 count)
 {
@@ -488,15 +437,14 @@ void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, 
         }
     }
     // Fullscreen fades must also cover the side extensions.
-    if (wideMenu && !textured && size == 4 && out[0].pos.x == 0 && out[1].pos.x >= 639 &&
-        out[0].pos.y == 0 && out[2].pos.y >= 479)
+    if (wideMenu && !textured && size == 4 && out[0].position.x == 0 && out[1].position.x >= 639 &&
+        out[0].position.y == 0 && out[2].position.y >= 479)
     {
-        out[0].pos.x = out[2].pos.x = -80;
-        out[1].pos.x = out[3].pos.x = 720;
+        out[0].position.x = out[2].position.x = -80;
+        out[1].position.x = out[3].position.x = 720;
     }
     cursor += size;
     Apply(screen, textured);
-    Bind(out);
     auto primitive = GPU_TRIANGLES;
     if (type == PRIM_TRIANGLE_STRIP)
     {
@@ -506,6 +454,6 @@ void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, 
     {
         primitive = GPU_TRIANGLE_FAN;
     }
-    C3D_DrawArrays(primitive, 0, size);
+    quads.DrawArrays(primitive, cursor - size, size);
 }
 } // namespace Ctr

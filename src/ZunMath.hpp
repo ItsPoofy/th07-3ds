@@ -4,6 +4,9 @@
 #include <cstring>
 
 #include "inttypes.hpp"
+#ifdef __3DS__
+#include <touhou_ctr/PixelMath.hpp>
+#endif
 
 #define ZUN_PI ((f32)(3.14159265358979323846))
 #define ZUN_2PI ((f32)(ZUN_PI * 2.0f))
@@ -11,8 +14,15 @@
 
 inline void sincosf(f32 *outSin, f32 *outCos, f32 angle)
 {
+#ifdef __3DS__
+    // Same sinf and cosf results, cached by angle.
+    const auto rotation = TouhouCtr::RotationFor(angle);
+    *outCos = rotation.cosine;
+    *outSin = rotation.sine;
+#else
     *outCos = cosf(angle);
     *outSin = sinf(angle);
+#endif
 }
 
 struct ZunViewport
@@ -34,6 +44,12 @@ struct Float2
 
     Float2 LerpUv(const Float2 &to, f32 alpha) const
     {
+#ifdef __3DS__
+        // The usual all-zero scroll needs neither wrap correction nor interpolation.
+        if ((std::bit_cast<u32>(x) | std::bit_cast<u32>(y) |
+             std::bit_cast<u32>(to.x) | std::bit_cast<u32>(to.y)) == 0)
+            return {0.f, 0.f};
+#endif
         f32 diffUvX = to.x - this->x;
         if (diffUvX < -0.5f)
         {
@@ -82,8 +98,14 @@ struct ZunVec3
 
     void FromAngleMagnitude(f32 angle, f32 magnitude)
     {
+#ifdef __3DS__
+        const auto rotation = TouhouCtr::RotationFor(angle);
+        this->x = rotation.cosine * magnitude;
+        this->y = rotation.sine * magnitude;
+#else
         this->x = cosf(angle) * magnitude;
         this->y = sinf(angle) * magnitude;
+#endif
     }
 
     inline void Project(ZunVec3 *pV, ZunViewport *pViewport, struct ZunMatrix *pWVP);

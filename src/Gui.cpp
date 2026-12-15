@@ -1820,8 +1820,28 @@ void Gui::DrawStageElements()
     if (this->impl->enemySpellcardName.visible)
     {
         this->impl->enemySpellcardNameBg.pos = this->impl->enemySpellcardName.pos;
+#ifdef __3DS__
+        const float savedOffsetY = g_AnmManager->offset.y;
+        const auto &title = this->impl->enemySpellcardName;
+        // TH07 text script 5 moves from 312 to 40. Remap only the moving part.
+        const float progress = Ctr::settings.modern && title.sprite
+            ? std::clamp((312.f - utils::Lerp(title.prevPos.y, title.pos.y, g_RenderAlpha)) /
+                             (312.f - 40.f), 0.f, 1.f)
+            : 0.f;
+        // TH20 ascii script 0 centers the backdrop at 16 half-pixels below the field top.
+        constexpr float fieldTop = 16.f;
+        g_AnmManager->offset.y += progress * (fieldTop + 8.f - 40.f);
+#endif
         g_AnmManager->DrawInterpNoRotation(&this->impl->enemySpellcardNameBg);
+#ifdef __3DS__
+        // TH20 text script 22 is top-anchored at zero. TH07 centers its text sprite.
+        if (progress > 0.f)
+            g_AnmManager->offset.y = savedOffsetY + progress * (fieldTop + title.sprite->heightPx * 0.5f - 40.f);
+#endif
         g_AnmManager->DrawInterp(&this->impl->enemySpellcardName);
+#ifdef __3DS__
+        g_AnmManager->offset.y = savedOffsetY;
+#endif
         g_AnmManager->DrawNoRotation(&this->impl->spellcardBonusIndicator);
         remainingBonus = g_EnemyManager.spellcardInfo.captureScore +
                          g_EnemyManager.spellcardInfo.grazeBonusScore;

@@ -88,6 +88,7 @@ Item *ItemManager::SpawnItem(ZunVec3 *heading, i32 itemType, i32 state)
             this->nextIndex = 0;
         }
         item->isInUse = 1;
+        activeItems.Include(item - items);
         item->prevPos = item->pos = *heading;
         item->velocity.x = 0.0f;
         item->velocity.y = -2.2f;
@@ -140,7 +141,6 @@ void ItemManager::OnUpdate()
 #ifdef __3DS__
     alwaysCollect = Ctr::EffectiveSettings().autoCollect;
 #endif
-    item = this->items;
     ZunVec3 grabItemSize(g_Player.shooterData->itemCollectRadius,
                          g_Player.shooterData->itemCollectRadius, 16.0f);
     itemAcquired = FALSE;
@@ -148,7 +148,9 @@ void ItemManager::OnUpdate()
     this->listTail = &this->listHead;
     this->listHead.next = NULL;
 
-    for (i = 0; i < MAX_ITEMS; i++, item++)
+    // Slots outside the range are unused. The end is reread so that items
+    // spawned during the loop are still visited in slot order.
+    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
     {
         if (!item->isInUse)
         {
@@ -521,6 +523,7 @@ void ItemManager::OnUpdate()
             this->listTail = item;
         }
     }
+    activeItems.Trim([&](unsigned slot) { return items[slot].isInUse; });
     if (itemAcquired)
     {
         g_SoundPlayer.PlaySoundByIdx(SOUND_ITEM_GET, 0);
@@ -532,8 +535,7 @@ void ItemManager::RemoveAllItems()
     Item *item;
     i32 i;
 
-    item = this->items;
-    for (i = 0; i < MAX_ITEMS; i++, item++)
+    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
     {
         if (!item->isInUse)
         {
@@ -550,8 +552,7 @@ void ItemManager::DespawnAllItems(i32 param_1)
     Item *item;
     i32 i;
 
-    item = this->items;
-    for (i = 0; i < MAX_ITEMS; i++, item++)
+    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
     {
         if (item->isInUse == 0 || i == param_1)
         {
@@ -578,8 +579,7 @@ void ItemManager::ActivateAllItems()
     Item *item;
     i32 i;
 
-    item = this->items;
-    for (i = 0; i < MAX_ITEMS; i++, item++)
+    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
     {
         if (item->isInUse != 1)
         {

@@ -6,9 +6,9 @@
 #include "GameManager.hpp"
 #include "Gui.hpp"
 #include "Menu.hpp"
+#include "ResultScreen.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace Ctr::Hud
 {
@@ -24,7 +24,9 @@ Vertex vertices[4 * (Segments * 4 + 4)];
 unsigned count;
 u32 tint;
 const Enemy *actor = nullptr;
-Float2 center{};
+Float2 centers[3]{};
+unsigned centerCount = 0;
+bool sharedHealth = false;
 float opacity = 0, health = 0, marker = -1;
 
 Float2 At(float fraction)
@@ -42,9 +44,9 @@ void Quad(const Float2 *points, float x0, float y0, float x1, float y1)
     for (int i = 0; i < 4; i++)
     {
         auto &v = vertices[count++];
-        v.pos = ZunVec3(center.x + points[i].x, center.y + points[i].y, .495f);
+        v.position = ZunVec3(points[i].x, points[i].y, .495f);
         v.diffuse.color = tint;
-        v.uv = Float2((i & 1 ? x1 : x0) / 32.f, (i >= 2 ? y1 : y0) / 32.f);
+        v.textureUV = Float2((i & 1 ? x1 : x0) / 32.f, (i >= 2 ? y1 : y0) / 32.f);
     }
 
 }
@@ -97,6 +99,8 @@ void Shutdown()
 void ResetBar()
 {
     actor = nullptr;
+    centerCount = 0;
+    sharedHealth = false;
     opacity = health = 0;
 }
 
@@ -121,7 +125,15 @@ void UpdateBar()
             health = 0;
             actor = next;
         }
-        center = {32 + next->pos.x, 16 + next->pos.y};
+        // The Prismriver controller owns HP in slot 0. Slots 1-3 are the sisters,
+        // and slots 4-6 are their instruments. The midboss uses slot 0 directly.
+        sharedHealth = g_GameManager.currentStage == STAGE4 && next == g_EnemyManager.bosses[0] &&
+                       next->hasNoCollision && g_EnemyManager.bosses[1];
+        if (!sharedHealth)
+        {
+            centers[0] = {32 + next->pos.x, 16 + next->pos.y};
+            centerCount = 1;
+        }
         const float target = std::clamp(float(next->life) / next->maxLife, 0.f, 1.f);
         health = std::clamp(target, health - .04f, health + .1f);
         marker = -1;
@@ -138,6 +150,8 @@ void UpdateBar()
     {
         actor = nullptr;
     }
+    if (!next)
+        sharedHealth = false;
 }
 
 void DrawBossBar(Renderer &renderer)
@@ -148,23 +162,52 @@ void DrawBossBar(Renderer &renderer)
     {
         return;
     }
-    count = 0;
-    tint = u32(opacity * 255) << 24;
-    Arc(56, 4, health, 3.5f, 6.5f);
-    tint |= 0xffffff;
-    Arc(54, 1, 1, 12.5f, 15.5f);
-    Arc(58, 1, 1, 12.5f, 15.5f);
-    Arc(56, 4, health, .5f, 7.5f);
-    PhaseMarker();
-    renderer.DrawRing(artwork.texture, vertices, count);
+    if (sharedHealth)
+    {
+        // Read after enemy rendering so the ring includes interpolation and sprite bobbing.
+        centerCount = 0;
+        for (int slot = 1; slot <= 3; ++slot)
+        {
+            const Enemy *sister = g_EnemyManager.bosses[slot];
+            if (!sister || !sister->active || sister->hasNoCollision || !sister->isHittable ||
+                !sister->primaryVm.visible || sister->invisibleOnBomb || (sister->trailFlags & 16))
+                continue;
+            const auto &pos = sister->primaryVm.pos;
+            centers[centerCount++] = {pos.x, pos.y};
+        }
+    }
+    if (!centerCount)
+        return;
+
+    // All rings share one local mesh. Motion alone only changes the translation.
+    static float lastHealth, lastMarker;
+    static u32 lastAlpha;
+    const u32 alpha = u32(opacity * 255) << 24;
+    if (!count || health != lastHealth || marker != lastMarker || alpha != lastAlpha)
+    {
+        lastHealth = health;
+        lastMarker = marker;
+        lastAlpha = alpha;
+        count = 0;
+        tint = alpha;
+        Arc(56, 4, health, 3.5f, 6.5f);
+        tint |= 0xffffff;
+        Arc(54, 1, 1, 12.5f, 15.5f);
+        Arc(58, 1, 1, 12.5f, 15.5f);
+        Arc(56, 4, health, .5f, 7.5f);
+        PhaseMarker();
+    }
+    renderer.DrawRings(artwork.texture, vertices, count, centers, centerCount);
 }
 }
 
 namespace Ctr
 {
-void Renderer::DrawRing(C3D_Tex &texture, const Vertex *vertices, unsigned count)
+void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned count,
+                         const Float2 *centers, unsigned ringCount)
 {
-    if (cursor + count > Capacity)
+    const unsigned total = count * ringCount;
+    if (cursor + total > Capacity)
     {
         return;
     }
@@ -185,9 +228,21 @@ void Renderer::DrawRing(C3D_Tex &texture, const Vertex *vertices, unsigned count
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                    GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
-    std::memcpy(arena + cursor, vertices, count * sizeof(Vertex));
-    Bind(arena + cursor);
-    C3D_DrawElements(GPU_TRIANGLES, count / 4 * 6, C3D_UNSIGNED_SHORT, indices);
-    cursor += count;
+    Vertex *out = arena + cursor;
+    for (unsigned ring = 0; ring < ringCount; ++ring)
+    {
+        const auto center = centers[ring];
+        for (unsigned i = 0; i < count; ++i)
+        {
+            Vertex vertex = vertices[i];
+            vertex.position.x += center.x;
+            vertex.position.y += center.y;
+            *out++ = vertex;
+        }
+    }
+    quads.Draw(cursor, total / 4);
+    cursor += total;
+    // The ring sets citro3d state directly.
+    state.Invalidate();
 }
 }

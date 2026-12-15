@@ -398,22 +398,33 @@ void Bullet::RunCommands()
     }
 }
 
+namespace
+{
+// Visit occupied slots in pool order. The callback may release the current bullet.
+template <typename Callback>
+void ForEachActiveBullet(BulletManager &manager, Callback visit)
+{
+    for (unsigned word = 0; word < std::size(manager.occupied); ++word)
+    {
+        for (u32 bits = manager.occupied[word]; bits; bits &= bits - 1)
+            visit(&manager.bullets[word * 32 + std::countr_zero(bits)]);
+    }
+}
+}
+
 void BulletManager::RemoveAllBullets(i32 itemState)
 {
     f32 offset;
     f32 cosine;
     Laser *laser;
-    Bullet *bullet;
     f32 sine;
     i32 i;
     ZunVec3 itemPos;
 
-    bullet = g_BulletManager.bullets;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
-        if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
+    ForEachActiveBullet(*this, [&](Bullet *bullet) {
+        if (bullet->state == BULLET_DESPAWN)
         {
-            continue;
+            return;
         }
         if (itemState != ITEM_STATE_DEFAULT && itemState < 9)
         {
@@ -432,7 +443,7 @@ void BulletManager::RemoveAllBullets(i32 itemState)
         {
             bullet->state = BULLET_DESPAWN;
         }
-    }
+    });
     laser = this->lasers;
     for (i = 0; i < ARRAY_SIZE_SIGNED(this->lasers); i++, laser++)
     {
@@ -483,7 +494,6 @@ i32 BulletManager::DespawnBullets(i32 maxScore, ZunBool turnIntoItem)
     f32 cosine;
     Laser *laser;
     ZunVec3 itemPos;
-    Bullet *bullet;
     f32 sine;
     i32 i;
     i32 score;
@@ -491,14 +501,7 @@ i32 BulletManager::DespawnBullets(i32 maxScore, ZunBool turnIntoItem)
 
     score = 0;
     scoreBonus = 2000;
-    bullet = g_BulletManager.bullets;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
-        if (bullet->state == BULLET_INACTIVE)
-        {
-            continue;
-        }
-
+    ForEachActiveBullet(*this, [&](Bullet *bullet) {
         g_ItemManager.SpawnItem(&bullet->pos, this->itemType, ITEM_STATE_AUTOCOLLECT);
         g_AsciiManager.CreatePopup1(&bullet->pos, scoreBonus,
                                     scoreBonus >= maxScore ? 0xFFFFFF00 : 0xFFFFFFFF);
@@ -509,7 +512,7 @@ i32 BulletManager::DespawnBullets(i32 maxScore, ZunBool turnIntoItem)
             scoreBonus = maxScore;
         }
         bullet->state = BULLET_DESPAWN;
-    }
+    });
     laser = this->lasers;
     for (i = 0; i < ARRAY_SIZE_SIGNED(this->lasers); i++, laser++)
     {
@@ -545,30 +548,24 @@ i32 BulletManager::DespawnBullets(i32 maxScore, ZunBool turnIntoItem)
 
 void BulletManager::RemoveBulletsInRadius(ZunVec3 *centerPos, f32 radius)
 {
-    ZunVec3 diff;
-    Bullet *bullet;
-    i32 i;
-
-    bullet = g_BulletManager.bullets;
     radius *= radius;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
-        if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
+    ForEachActiveBullet(*this, [&](Bullet *bullet) {
+        if (bullet->state == BULLET_DESPAWN)
         {
-            continue;
+            return;
         }
 
-        diff = bullet->pos - *centerPos;
+        const auto diff = bullet->pos - *centerPos;
 
         if (diff.LengthSq() > radius)
         {
-            continue;
+            return;
         }
 
         g_ItemManager.SpawnItem(&bullet->pos, ITEM_POINT_BULLET, ITEM_STATE_AUTOCOLLECT);
         ReleaseBullet(bullet);
         memset(bullet, 0, sizeof(Bullet));
-    }
+    });
 }
 
 i32 BulletManager::SpawnBulletPattern(EnemyBulletShooter *bulletProps)
@@ -1352,8 +1349,9 @@ u32 BulletManager::OnDraw(BulletManager *arg)
     };
     Entry active[MAX_BULLETS], byTexture[MAX_BULLETS];
     u16 texture[MAX_BULLETS], ordered[MAX_BULLETS];
-    u16 textures[MAX_TEXTURES + 1]{}, groups[12]{};
+    u16 groups[12]{};
     int count = 0;
+    bool singleTexture = true;
     for (unsigned word = 0; word < std::size(arg->occupied); ++word)
     {
         for (u32 bits = arg->occupied[word]; bits; bits &= bits - 1)
@@ -1367,7 +1365,7 @@ u32 BulletManager::OnDraw(BulletManager *arg)
                 vm.sprite->sourceFileIndex + 1 : 0;
             active[count] = {u16(slot), group};
             texture[count++] = tex;
-            ++textures[tex];
+            singleTexture &= tex == texture[0];
             ++groups[group];
         }
     }
@@ -1380,12 +1378,24 @@ u32 BulletManager::OnDraw(BulletManager *arg)
             start = next;
         }
     };
-    offsets(textures);
+    if (!count)
+        return CHAIN_CALLBACK_RESULT_CONTINUE;
+
+    // A single sheet is already in stable texture order.
+    const Entry *entries = active;
+    if (!singleTexture)
+    {
+        u16 textures[MAX_TEXTURES + 1]{};
+        for (i = 0; i < count; ++i)
+            ++textures[texture[i]];
+        offsets(textures);
+        for (i = 0; i < count; ++i)
+            byTexture[textures[texture[i]]++] = active[i];
+        entries = byTexture;
+    }
     offsets(groups);
     for (i = 0; i < count; ++i)
-        byTexture[textures[texture[i]]++] = active[i];
-    for (i = 0; i < count; ++i)
-        ordered[groups[byTexture[i].group]++] = byTexture[i].slot;
+        ordered[groups[entries[i].group]++] = entries[i].slot;
     for (i = 0; i < count; ++i)
         arg->bullets[ordered[i]].Draw();
 
@@ -1542,17 +1552,7 @@ void BulletManager::CutChain()
 
 void BulletManager::StopBulletMovement()
 {
-    Bullet *bullet;
-    i32 i;
-
-    bullet = g_BulletManager.bullets;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
-        if (bullet->state == BULLET_INACTIVE)
-        {
-            continue;
-        }
-
+    ForEachActiveBullet(*this, [](Bullet *bullet) {
         bullet->velocity = ZunVec3(0.0f, 0.0f, 0.0f);
         bullet->unused_ba4 = ZunVec3(0.0f, 0.0f, 0.0f);
         bullet->angleVel = 0.0f;
@@ -1562,7 +1562,7 @@ void BulletManager::StopBulletMovement()
         g_AnmManager->SetActiveSprite(&bullet->sprites.spriteBullet,
                                       (i32)bullet->sprites.spriteBullet.baseSpriteIdx +
                                           (i32)bullet->spriteOffset);
-    }
+    });
 }
 
 BulletCommand *Bullet::AddCommand(i32 command, i32 flag, u32 type)

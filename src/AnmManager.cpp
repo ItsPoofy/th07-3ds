@@ -761,10 +761,16 @@ ZunResult AnmManager::DrawInner(AnmVm *vm, u32 drawFlags)
 
     if ((drawFlags & 1) != 0)
     {
-        g_QuadVertices[0].pos.x = floorf(g_QuadVertices[0].pos.x + 0.5f);
-        g_QuadVertices[1].pos.x = floorf(g_QuadVertices[1].pos.x + 0.5f);
-        g_QuadVertices[0].pos.y = floorf(g_QuadVertices[0].pos.y + 0.5f);
-        g_QuadVertices[2].pos.y = floorf(g_QuadVertices[2].pos.y + 0.5f);
+#ifdef __3DS__
+        // Bit-identical to floorf(x + 0.5f) without the libm call.
+        using TouhouCtr::RoundHalfUp;
+#else
+        const auto RoundHalfUp = [](f32 x) { return floorf(x + 0.5f); };
+#endif
+        g_QuadVertices[0].pos.x = RoundHalfUp(g_QuadVertices[0].pos.x);
+        g_QuadVertices[1].pos.x = RoundHalfUp(g_QuadVertices[1].pos.x);
+        g_QuadVertices[0].pos.y = RoundHalfUp(g_QuadVertices[0].pos.y);
+        g_QuadVertices[2].pos.y = RoundHalfUp(g_QuadVertices[2].pos.y);
         g_QuadVertices[1].pos.y = g_QuadVertices[0].pos.y;
         g_QuadVertices[2].pos.x = g_QuadVertices[0].pos.x;
         g_QuadVertices[3].pos.x = g_QuadVertices[1].pos.x;
