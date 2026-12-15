@@ -14,6 +14,7 @@
 #include "ZunMath.hpp"
 #include "utils.hpp"
 #include <algorithm>
+#include <bit>
 
 const BulletTypeInfo g_BulletTypeInfos[11] = {
     {ANM_SCRIPT_BULLETS_PELLET, ANM_SCRIPT_BULLETS_PELLET_SPAWN_FAST,
@@ -101,29 +102,40 @@ void BulletManager::SetActiveSpriteByResolution(AnmVm *sprite, AnmVm *bulletType
     }
 }
 
+// Keep TH06's circular allocation order, including the unused prefix of the first word.
+Bullet *BulletManager::AllocateBullet()
+{
+    const unsigned start = nextBulletIndex / 32;
+    unsigned word = start;
+    u32 available = ~occupied[word] & (~0u << (nextBulletIndex % 32));
+    while (!available)
+    {
+        word = (word + 1) % std::size(occupied);
+        available = ~occupied[word];
+        if (word == start && !available)
+            return nullptr;
+    }
+    const unsigned bit = std::countr_zero(available);
+    occupied[word] |= 1u << bit;
+    const unsigned index = word * 32 + bit;
+    nextBulletIndex = (index + 1) % MAX_BULLETS;
+    return &bullets[index];
+}
+
+void BulletManager::ReleaseBullet(Bullet *bullet)
+{
+    const unsigned index = bullet - bullets;
+    occupied[index / 32] &= ~(1u << (index % 32));
+    bullet->Initialize();
+}
+
 i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32 y, f32 angle)
 {
     f32 bulletAngle;
-    Bullet *bullet;
-    i32 i;
     f32 bulletSpeed;
-
-    for (bullet = this->bulletsStart, i = 0; i < MAX_BULLETS; i++)
-    {
-        if (bullet->state == BULLET_INACTIVE)
-        {
-            break;
-        }
-        bullet++;
-        if (bullet->state == BULLET_END_ARRAY)
-        {
-            bullet = this->bullets;
-        }
-    }
-    if (i >= MAX_BULLETS)
-    {
+    Bullet *bullet = AllocateBullet();
+    if (!bullet)
         return 1;
-    }
 
     bulletAngle = 0.0f;
     if (bulletProps->count2 > 1)
@@ -289,15 +301,6 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     {
         bullet->state = BULLET_DESPAWN;
     }
-    bullet++;
-    if (bullet->state == BULLET_END_ARRAY)
-    {
-        this->bulletsStart = this->bullets;
-    }
-    else
-    {
-        this->bulletsStart = bullet;
-    }
     return 0;
 }
 
@@ -422,6 +425,7 @@ void BulletManager::RemoveAllBullets(i32 itemState)
             {
                 g_ItemManager.SpawnItem(&bullet->pos, ITEM_CHERRY_SMALL, ITEM_STATE_AUTOCOLLECT);
             }
+            ReleaseBullet(bullet);
             memset(bullet, 0, sizeof(Bullet));
         }
         else
@@ -562,6 +566,7 @@ void BulletManager::RemoveBulletsInRadius(ZunVec3 *centerPos, f32 radius)
         }
 
         g_ItemManager.SpawnItem(&bullet->pos, ITEM_POINT_BULLET, ITEM_STATE_AUTOCOLLECT);
+        ReleaseBullet(bullet);
         memset(bullet, 0, sizeof(Bullet));
     }
 }
@@ -842,23 +847,21 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
     i32 alpha;
     Bullet *bullet;
     ZunVec3 laserHitbox;
-    i32 blockIdx;
     f32 width;
     i32 i;
     i32 collisionRes;
 
-    for (i = 0; i < 1024; i++)
+    for (unsigned word = 0; word < std::size(arg->occupied); ++word)
     {
-        if (arg->bullets[i].state != BULLET_INACTIVE)
+        for (u32 bits = arg->occupied[word]; bits; bits &= bits - 1)
         {
-            arg->bullets[i].sprites.UpdatePrev();
-            arg->bullets[i].prevPos = arg->bullets[i].pos;
-            arg->bullets[i].prevAngle = arg->bullets[i].angle;
+            auto &active = arg->bullets[word * 32 + std::countr_zero(bits)];
+            active.sprites.UpdatePrev();
+            active.prevPos = active.pos;
+            active.prevAngle = active.angle;
         }
     }
 
-    blockIdx = 0;
-    bullet = arg->bullets;
     if (g_GameManager.isTimeStopped)
     {
         return CHAIN_CALLBACK_RESULT_CONTINUE;
@@ -873,11 +876,31 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
     arg->bulletsPtrs[1] = NULL;
     arg->bulletsPtrs[0] = NULL;
 
-    for (i = 0; i < MAX_BULLETS; i++)
+    // PC processes slot zero first, then runs backwards through the pool.
+    // Preserve that order for collisions, item spawning and RNG.
+    int word = int(std::size(arg->occupied));
+    u32 remaining = 0;
+    bool first = (arg->occupied[0] & 1u) != 0;
+    while (first || remaining || word)
     {
-        if (bullet->state == BULLET_INACTIVE)
+        if (first)
         {
-            goto bullet_loop_continue;
+            bullet = &arg->bullets[0];
+            first = false;
+        }
+        else
+        {
+            while (!remaining && word)
+            {
+                remaining = arg->occupied[--word];
+                if (!word)
+                    remaining &= ~1u;
+            }
+            if (!remaining)
+                break;
+            const unsigned bit = 31 - std::countl_zero(remaining);
+            remaining &= ~(1u << bit);
+            bullet = &arg->bullets[word * 32 + bit];
         }
         arg->bulletCount++;
 
@@ -937,16 +960,16 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
                         bullet->outOfBoundsTime++;
                         if (bullet->outOfBoundsTime >= 128)
                         {
-                            bullet->Initialize();
-                            goto bullet_loop_continue;
+                            arg->ReleaseBullet(bullet);
+                            continue;
                         }
                     }
                     else
                     {
                         if (bullet->outOfBoundsTime == 0)
                         {
-                            bullet->Initialize();
-                            goto bullet_loop_continue;
+                            arg->ReleaseBullet(bullet);
+                            continue;
                         }
                         bullet->outOfBoundsTime--;
                     }
@@ -1030,8 +1053,8 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
             bullet->pos += bullet->velocity / 2.0f;
             if (g_AnmManager->ExecuteScript(&bullet->sprites.spriteSpawnEffectDonut))
             {
-                bullet->Initialize();
-                goto bullet_loop_continue;
+                arg->ReleaseBullet(bullet);
+                continue;
             }
             goto update_timers;
 
@@ -1045,14 +1068,6 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         bullet->next = arg->bulletsPtrs[bullet->sprites.collisionType];
         arg->bulletsPtrs[bullet->sprites.collisionType] = bullet;
 
-    bullet_loop_continue:
-        blockIdx--;
-        if (blockIdx < 0)
-        {
-            blockIdx = MAX_BULLETS - 1;
-            bullet += MAX_BULLETS;
-        }
-        bullet--;
     }
 
     laser = arg->lasers;
@@ -1329,40 +1344,50 @@ u32 BulletManager::OnDraw(BulletManager *arg)
     }
     g_ItemManager.OnDraw();
 
-    Bullet *activeBullets[1024];
-    i32 activeCount = 0;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(activeBullets); i++)
+    // Stable counting passes retain slot order within each blend/type/texture batch.
+    struct Entry
     {
-        if (arg->bullets[i].state != BULLET_INACTIVE && arg->bullets[i].state != BULLET_END_ARRAY)
+        u16 slot;
+        u16 group;
+    };
+    Entry active[MAX_BULLETS], byTexture[MAX_BULLETS];
+    u16 texture[MAX_BULLETS], ordered[MAX_BULLETS];
+    u16 textures[MAX_TEXTURES + 1]{}, groups[12]{};
+    int count = 0;
+    for (unsigned word = 0; word < std::size(arg->occupied); ++word)
+    {
+        for (u32 bits = arg->occupied[word]; bits; bits &= bits - 1)
         {
-            activeBullets[activeCount++] = &arg->bullets[i];
+            const unsigned slot = word * 32 + std::countr_zero(bits);
+            const auto &bullet = arg->bullets[slot];
+            const auto &vm = bullet.state == BULLET_DESPAWN ? bullet.sprites.spriteSpawnEffectDonut
+                                                           : bullet.sprites.spriteBullet;
+            const u16 group = vm.blendMode * 6 + bullet.sprites.collisionType;
+            const u16 tex = vm.sprite && unsigned(vm.sprite->sourceFileIndex) < MAX_TEXTURES ?
+                vm.sprite->sourceFileIndex + 1 : 0;
+            active[count] = {u16(slot), group};
+            texture[count++] = tex;
+            ++textures[tex];
+            ++groups[group];
         }
     }
-    std::stable_sort(activeBullets, activeBullets + activeCount, [](Bullet *a, Bullet *b) {
-        AnmVm *vmA = (a->state == BULLET_DESPAWN) ? &a->sprites.spriteSpawnEffectDonut
-                                                  : &a->sprites.spriteBullet;
-        AnmVm *vmB = (b->state == BULLET_DESPAWN) ? &b->sprites.spriteSpawnEffectDonut
-                                                  : &b->sprites.spriteBullet;
-
-        if (vmA->blendMode != vmB->blendMode)
+    auto offsets = [](auto &counts) {
+        u16 start = 0;
+        for (auto &size : counts)
         {
-            return vmA->blendMode < vmB->blendMode;
+            const u16 next = start + size;
+            size = start;
+            start = next;
         }
-
-        if (a->sprites.collisionType != b->sprites.collisionType)
-        {
-            return a->sprites.collisionType < b->sprites.collisionType;
-        }
-
-        i32 texA = vmA->sprite ? vmA->sprite->sourceFileIndex : -1;
-        i32 texB = vmB->sprite ? vmB->sprite->sourceFileIndex : -1;
-        return texA < texB;
-    });
-
-    for (i = 0; i < activeCount; i++)
-    {
-        activeBullets[i]->Draw();
-    }
+    };
+    offsets(textures);
+    offsets(groups);
+    for (i = 0; i < count; ++i)
+        byTexture[textures[texture[i]]++] = active[i];
+    for (i = 0; i < count; ++i)
+        ordered[groups[byTexture[i].group]++] = byTexture[i].slot;
+    for (i = 0; i < count; ++i)
+        arg->bullets[ordered[i]].Draw();
 
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }

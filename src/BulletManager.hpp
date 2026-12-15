@@ -269,7 +269,6 @@ struct BulletManager
     void Initialize()
     {
         memset(this, 0, sizeof(BulletManager));
-        this->bulletsStart = this->bullets;
         this->bullets[MAX_BULLETS].state = BULLET_END_ARRAY;
         this->itemType = ITEM_POINT_BULLET;
     }
@@ -301,7 +300,11 @@ struct BulletManager
     i32 updateCount;
     const char *etamaAnmPath;
     Bullet *bulletsPtrs[6];
-    Bullet *bulletsStart;
+    Bullet *AllocateBullet();
+    void ReleaseBullet(Bullet *bullet);
+    static_assert(MAX_BULLETS % 32 == 0);
+    u32 occupied[MAX_BULLETS / 32];
+    unsigned nextBulletIndex;
     ItemType itemType;
 };
 

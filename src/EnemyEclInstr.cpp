@@ -164,7 +164,7 @@ void EnemyEclInstr::ExInsTurnBulletsIntoOtherBullets(Enemy *enemy, EclRawInstr *
                 bulletProps.AddTargetVelocityCommand(
                     0, 0, 180, g_Rng.GetRandomFloatInRange(0.005f) + 0.013f, ZUN_PI / 2.0f);
                 g_BulletManager.SpawnBulletPattern(&bulletProps);
-                bullet->Initialize();
+                g_BulletManager.ReleaseBullet(bullet);
             }
         }
     }
@@ -197,7 +197,7 @@ void EnemyEclInstr::ExInsDespawnLargeBulletAndSavePos(Enemy *enemy, EclRawInstr 
             enemy->currentContext.eclContextArgs.floatVars1[0] = bullet->pos.x;
             enemy->currentContext.eclContextArgs.floatVars1[1] = bullet->pos.y;
             g_EffectManager.SpawnEffect(2, &bullet->pos, 1, 0xffffffff);
-            bullet->Initialize();
+            g_BulletManager.ReleaseBullet(bullet);
             break;
         }
     }
@@ -300,7 +300,7 @@ void EnemyEclInstr::ExInsSplitBulletsOrShootBackwards(Enemy *enemy, EclRawInstr 
             bulletProps.speed1 = bullet->speed * 0.85f;
             bulletProps.count1 = 1;
             g_BulletManager.SpawnBulletPattern(&bulletProps);
-            bullet->Initialize();
+            g_BulletManager.ReleaseBullet(bullet);
         }
     }
 }
@@ -643,7 +643,7 @@ void EnemyEclInstr::ExInsBurstLargeBullets(Enemy *enemy, EclRawInstr *instr)
                                                  g_Rng.GetRandomFloatInRange(0.008f) + 0.01f);
                 g_BulletManager.SpawnBulletPattern(&bulletProps);
             }
-            bullet->Initialize();
+            g_BulletManager.ReleaseBullet(bullet);
         }
     }
 }
@@ -766,12 +766,12 @@ void EnemyEclInstr::ExInsYuyukoButterflySpawnEnemy(Enemy *enemy, EclRawInstr *in
             angleOffset += ZUN_PI / 4.0f;
             g_EnemyManager.SpawnEnemyEx(enemy->currentContext.subId + 1, &bullet->pos, 1, -2, 10,
                                         &args);
-            bullet->Initialize();
+            g_BulletManager.ReleaseBullet(bullet);
         }
         else if (bullet->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_BUTTERFLY &&
                  bullet->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_BUTTERFLY_WHITE)
         {
-            bullet->Initialize();
+            g_BulletManager.ReleaseBullet(bullet);
         }
     }
 }
@@ -860,7 +860,7 @@ void EnemyEclInstr::ExInsBurstLargeBullets2(Enemy *enemy, EclRawInstr *instr)
                                                  g_Rng.GetRandomFloatInRange(0.008f) + 0.01f);
                 g_BulletManager.SpawnBulletPattern(&bulletProps);
             }
-            bullet->Initialize();
+            g_BulletManager.ReleaseBullet(bullet);
         }
     }
 }
