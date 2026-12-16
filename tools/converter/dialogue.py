@@ -5,10 +5,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 
-def build(archive, dest, english=False):
-    fonts = dest.parent if english else dest
-    font = ImageFont.truetype(str(fonts / "dialogue.ttc"), 26 if english else 28,
+def dialogue_font(folder, english):
+    return ImageFont.truetype(str(folder / "dialogue.ttc"), 26 if english else 28,
                               layout_engine=ImageFont.Layout.BASIC)
+
+
+def build(archive, dest, english=False):
+    font = dialogue_font(dest.parent if english else dest, english)
     for stage in range(1, 9):
         data = archive.read(f"msg{stage}.dat")
         offset = struct.unpack_from("<I", data, 4)[0]
@@ -20,7 +23,9 @@ def build(archive, dest, english=False):
                     text = data[offset + 8:offset + 4 + size].split(b"\0")[0].decode("utf8" if english else "cp932")
                     # The PC intro is right aligned in a 256 px sprite.
                     width = 256 if opcode == 8 else 320
-                    pixels = max(width * 2, round(font.getlength(text)) + 8) if english else width * 2
+                    pixels = width * 2
+                    if english and font.getlength(text) > pixels - 8:
+                        raise ValueError(f"English strip too wide: {text}")
                     image = Image.new("RGBA", (pixels, 30))
                     draw = ImageDraw.Draw(image)
                     x = 2 if opcode == 3 else pixels - round(font.getlength(text)) - 3

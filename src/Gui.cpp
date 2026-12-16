@@ -188,9 +188,75 @@ u32 Gui::OnUpdate(Gui *arg)
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
+namespace
+{
+constexpr int bonusDuration = 250;
+constexpr int statusDuration = 180;
+
+void DrawNotices(const GuiImpl &gui)
+{
+    const auto &bonus = gui.bonusScore;
+    const auto &spell = gui.spellCardBonus;
+    const auto &status = gui.statusPopup;
+    const int departure = std::max(bonus.displayArg ? bonus.timer.current : 0,
+                                   spell.displayArg ? spell.timer.current : 0);
+    const float scale = Ctr::settings.mode == Ctr::TopOnly ? 1.25f : 1.f;
+    const auto savedColor = g_AsciiManager.color;
+    const auto savedScale = g_AsciiManager.scale;
+    const auto draw = [&](const char *text, float y, u32 color, int frame, int duration, int exitFrame) {
+        // Match TH06 PlayfieldText: 12 frames in, 18 out, shared bonus departure.
+        const float t = std::clamp(std::min(frame / 12.f, (duration - exitFrame) / 18.f), 0.f, 1.f);
+        const unsigned alpha = unsigned(255 * t * t * (3 - 2 * t));
+        const float width = 14.f * std::strlen(text) + 2;
+        const float size = std::min(scale, 352.f / width);
+        ZunVec3 pos(224.f - width * size * .5f, y, 0);
+        g_AsciiManager.color = (alpha << 24) | color;
+        g_AsciiManager.scale.x = g_AsciiManager.scale.y = size;
+        g_AsciiManager.AddString(&pos, text);
+    };
+    char value[32];
+    if (bonus.displayArg)
+    {
+        std::snprintf(value, sizeof(value), "BONUS %8d", bonus.fmtArg);
+        draw(value, bonus.pos.y, 0xffff80, bonus.timer.current, bonusDuration, departure);
+    }
+    if (status.displayArg)
+    {
+        const char *text = nullptr;
+        switch (status.displayArg)
+        {
+        case GUI_DISPLAY_FULL_POWER:
+            text = "Full Power Mode!";
+            break;
+        case GUI_DISPLAY_BORDER:
+            text = "Supernatural Border!!";
+            break;
+        case GUI_DISPLAY_CHERRY_MAX:
+            text = "CherryPoint Max!";
+            break;
+        case GUI_DISPLAY_BORDER_BONUS:
+            std::snprintf(value, sizeof(value), "Border Bonus %7d", status.fmtArg);
+            text = value;
+            break;
+        }
+        const bool border = status.displayArg == GUI_DISPLAY_BORDER || status.displayArg == GUI_DISPLAY_BORDER_BONUS;
+        if (text)
+            draw(text, status.pos.y, border ? 0xe0b0ff : 0xc0b0ff, status.timer.current, statusDuration,
+                 status.timer.current);
+    }
+    if (spell.displayArg)
+    {
+        draw("Spell Card Bonus!", 80, 0xff0000, spell.timer.current, bonusDuration, departure);
+        std::snprintf(value, sizeof(value), "+%d", spell.fmtArg);
+        draw(value, 88 + 16 * scale, 0xff8080, spell.timer.current, bonusDuration, departure);
+    }
+    g_AsciiManager.color = savedColor;
+    g_AsciiManager.scale = savedScale;
+}
+}
+
 u32 Gui::OnDraw(Gui *arg)
 {
-    char fmtArg[32];
     ZunVec3 stringPos;
 
     g_AnmManager->offset.y = 0.0f;
@@ -293,72 +359,8 @@ u32 Gui::OnDraw(Gui *arg)
     arg->DrawGameScene();
     g_AsciiManager.isGui = TRUE;
 
-    ZunVec3 drawPos;
-    if (arg->impl->bonusScore.displayArg != GUI_DISPLAY_HIDDEN)
-    {
-        drawPos = arg->impl->bonusScore.prevPos.Lerp(arg->impl->bonusScore.pos, g_RenderAlpha);
-        g_AsciiManager.color = 0xffffff80;
-        AsciiManager::AddFormatText(&g_AsciiManager, &drawPos, "BONUS %8d",
-                                    arg->impl->bonusScore.fmtArg);
-        g_AsciiManager.color = 0xffffffff;
-    }
-
-    drawPos = arg->impl->statusPopup.prevPos.Lerp(arg->impl->statusPopup.pos, g_RenderAlpha);
-    switch (arg->impl->statusPopup.displayArg)
-    {
-    case GUI_DISPLAY_FULL_POWER:
-        g_AsciiManager.color = 0xffc0b0ff;
-        AsciiManager::AddFormatText(&g_AsciiManager, &drawPos, "Full Power Mode!");
-        g_AsciiManager.color = 0xffffffff;
-        break;
-    case GUI_DISPLAY_BORDER:
-        g_AsciiManager.scale.x = 0.9f;
-        g_AsciiManager.scale.y = 1.0f;
-        g_AsciiManager.fontSpacing = 11;
-        g_AsciiManager.color = 0xffe0b0ff;
-        AsciiManager::AddFormatText(&g_AsciiManager, &drawPos, "Supernatural Border!!");
-        g_AsciiManager.color = 0xffffffff;
-        g_AsciiManager.scale.x = 1.0f;
-        g_AsciiManager.scale.y = 1.0f;
-        g_AsciiManager.fontSpacing = 14;
-        break;
-    case GUI_DISPLAY_CHERRY_MAX:
-        g_AsciiManager.color = 0xffc0b0ff;
-        AsciiManager::AddFormatText(&g_AsciiManager, &drawPos, "CherryPoint Max!");
-        g_AsciiManager.color = 0xffffffff;
-        break;
-    case GUI_DISPLAY_BORDER_BONUS:
-        g_AsciiManager.scale.x = 0.9f;
-        g_AsciiManager.scale.y = 1.0f;
-        g_AsciiManager.fontSpacing = 11;
-        g_AsciiManager.color = 0xffe0b0ff;
-        AsciiManager::AddFormatText(&g_AsciiManager, &drawPos, "Border Bonus %7d",
-                                    arg->impl->statusPopup.fmtArg);
-        g_AsciiManager.color = 0xffffffff;
-        g_AsciiManager.scale.x = 1.0f;
-        g_AsciiManager.scale.y = 1.0f;
-        g_AsciiManager.fontSpacing = 14;
-        break;
-    }
-    if (arg->impl->spellCardBonus.displayArg != GUI_DISPLAY_HIDDEN)
-    {
-        g_AsciiManager.color = 0xffff0000;
-        arg->impl->spellCardBonus.pos.x =
-            (384.0f - strlen("Spell Card Bonus!") * 16.0f) / 2.0f + 32.0f;
-        arg->impl->spellCardBonus.pos.y = 80.0f;
-        AsciiManager::AddFormatText(&g_AsciiManager, &arg->impl->spellCardBonus.pos,
-                                    "Spell Card Bonus!");
-        arg->impl->spellCardBonus.pos.y = arg->impl->spellCardBonus.pos.y + 16.0f;
-        sprintf(fmtArg, "+%d", arg->impl->spellCardBonus.fmtArg);
-        arg->impl->spellCardBonus.pos.x = (384.0f - strlen(fmtArg) * 32.0f) / 2.0f + 32.0f;
-        g_AsciiManager.scale.x = 2.0f;
-        g_AsciiManager.scale.y = 2.0f;
-        g_AsciiManager.color = 0xffff8080;
-        g_AsciiManager.AddString(&arg->impl->spellCardBonus.pos, fmtArg);
-        g_AsciiManager.scale.x = 1.0f;
-        g_AsciiManager.scale.y = 1.0f;
-        g_AsciiManager.color = 0xffffffff;
-    }
+    if (!arg->impl->finishedStage)
+        DrawNotices(*arg->impl);
     g_AsciiManager.isGui = FALSE;
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
@@ -776,7 +778,7 @@ void LoadDialogueStrips(int stage)
     fseek(file, 0, SEEK_END);
     const long bytes = ftell(file);
     rewind(file);
-    if (bytes > 0 && bytes % sizeof(DialogueStrip) == 0 && bytes / sizeof(DialogueStrip) <= 256)
+    if (bytes > 0 && bytes % sizeof(DialogueStrip) == 0 && bytes / sizeof(DialogueStrip) <= 320)
     {
         dialogueStrips.resize(bytes / sizeof(DialogueStrip));
         if (fread(dialogueStrips.data(), 1, bytes, file) != size_t(bytes))
@@ -843,8 +845,8 @@ void GuiImpl::MsgRead(i32 msgIdx)
     this->msg.currentMsgIdx = msgIdx;
     this->msg.msgFile = tmpMsgFile;
     this->msg.curInstr = (MsgRawInstr *)((u8 *)tmpMsgFile + tmpMsgFile->offsets[msgIdx]);
-    this->msg.dialogueLines[0].anmFileIdx = -1;
-    this->msg.dialogueLines[1].anmFileIdx = -1;
+    for (auto &line : msg.dialogueLines)
+        line.anmFileIdx = -1;
     this->msg.fontSize = 15;
     this->msg.textColorsA[0] = 0xe8f0ff;
     this->msg.textColorsA[1] = 0xffe8f0;
@@ -929,27 +931,36 @@ ZunResult GuiImpl::RunMsg()
             }
             break;
         case MSG_DIALOGUE:
-            args = &this->msg.curInstr->args;
-            if (args->dialogue.textLine == 0 && this->msg.dialogueLines[1].anmFileIdx >= 0)
+        {
+            args = &msg.curInstr->args;
+            const int index = args->dialogue.textLine;
+            if (index < 0 || index >= ARRAY_SIZE_SIGNED(msg.dialogueLines))
+                break;
+            if (index == 0)
             {
-                this->msg.dialogueLines[1].SetInvisible();
-                this->msg.dialogueLines[1].currentInstruction = nullptr;
+                for (auto &line : msg.dialogueLines)
+                {
+                    line.SetInvisible();
+                    line.currentInstruction = nullptr;
+                }
             }
-            g_AnmManager->SetAnmIdxAndExecuteScript(
-                &this->msg.dialogueLines[args->dialogue.textLine],
-                args->dialogue.textLine + ANM_SCRIPT_TEXT_DIALOGUE);
-            this->msg.dialogueLines[args->dialogue.textLine].fontHeight = (u8)this->msg.fontSize;
-            this->msg.dialogueLines[args->dialogue.textLine].fontWidth =
-                this->msg.dialogueLines[args->dialogue.textLine].fontHeight;
-            if (!ShowDialogueStrip(this->msg, this->msg.dialogueLines[args->dialogue.textLine]))
+            auto &line = msg.dialogueLines[index];
+            g_AnmManager->SetAnmIdxAndExecuteScript(&line, ANM_SCRIPT_TEXT_DIALOGUE + std::min(index, 1));
+            if (index == 2)
             {
-                AnmManager::DrawVmTextFmt(
-                    g_AnmManager, &this->msg.dialogueLines[args->dialogue.textLine],
-                    this->msg.textColorsA[args->dialogue.textColor],
-                    this->msg.textColorsB[args->dialogue.textColor], args->dialogue.text);
+                // Sprite 6 uses the free 320px strip at Y 0. The next script
+                // after the two dialogue scripts belongs to character intros.
+                g_AnmManager->SetActiveSprite(&line, ANM_OFFSET_TEXT + 6);
+                line.pos.y += 20;
+                line.prevPos = line.pos;
             }
-            this->msg.framesElapsedDuringPause = 0;
+            line.fontWidth = line.fontHeight = (u8)msg.fontSize;
+            if (!ShowDialogueStrip(msg, line))
+                AnmManager::DrawVmTextFmt(g_AnmManager, &line, msg.textColorsA[args->dialogue.textColor],
+                                          msg.textColorsB[args->dialogue.textColor], args->dialogue.text);
+            msg.framesElapsedDuringPause = 0;
             break;
+        }
         case MSG_PAUSE:
             if (this->msg.dialogueSkippable == 0 || !IS_PRESSED_GAME(TH_BUTTON_SKIP))
             {
@@ -975,8 +986,11 @@ ZunResult GuiImpl::RunMsg()
             }
             else
             {
-                this->msg.dialogueLines[args->msgSwitch.unkIdx - 2].pendingInterrupt =
-                    args->msgSwitch.interrupt;
+                const int index = args->msgSwitch.unkIdx - 2;
+                if (index < ARRAY_SIZE_SIGNED(msg.dialogueLines))
+                    msg.dialogueLines[index].pendingInterrupt = args->msgSwitch.interrupt;
+                if (index == 1 && msg.dialogueLines[2].visible)
+                    msg.dialogueLines[2].pendingInterrupt = args->msgSwitch.interrupt;
             }
             break;
         case MSG_APPEAR_ENEMY:
@@ -1119,8 +1133,8 @@ ZunResult GuiImpl::RunMsg()
 SKIP_TIME_INCREMENT:
     g_AnmManager->ExecuteScript(&this->msg.portraits[0]);
     g_AnmManager->ExecuteScript(&this->msg.portraits[1]);
-    g_AnmManager->ExecuteScript(&this->msg.dialogueLines[0]);
-    g_AnmManager->ExecuteScript(&this->msg.dialogueLines[1]);
+    for (auto &line : msg.dialogueLines)
+        g_AnmManager->ExecuteScript(&line);
     g_AnmManager->ExecuteScript(&this->msg.introLines[0]);
     g_AnmManager->ExecuteScript(&this->msg.introLines[1]);
     if (this->msg.timer < 60 && this->msg.dialogueSkippable && IS_PRESSED_GAME(TH_BUTTON_SKIP))
@@ -1149,14 +1163,8 @@ ZunResult GuiImpl::DrawDialogue()
         return ZUN_SUCCESS;
     }
 
-    if (this->msg.timer < 60)
-    {
-        height = this->msg.timer.AsFloat() * 48.0f / 60.0f;
-    }
-    else
-    {
-        height = 48.0f;
-    }
+    const float panelHeight = msg.dialogueLines[2].visible ? 68.f : 48.f;
+    height = std::min(msg.timer.AsFloat() / 60.f, 1.f) * panelHeight;
 
     VertexDiffuseXyzrhw dialogueBg[4];
     dialogueBg[0].pos = ZunVec3(g_GameManager.arcadeRegionTopLeftPos.x + 16.0f, 384.0f, 0.0f);
@@ -1211,22 +1219,23 @@ ZunResult GuiImpl::DrawDialogue()
     {
         if (this->msg.currentMsgIdx >= 0)
         {
-            for (int i = 0; i < 2; ++i)
+            for (int i = 0; i < ARRAY_SIZE_SIGNED(msg.dialogueLines); ++i)
             {
-                auto line = this->msg.dialogueLines[i];
+                auto line = msg.dialogueLines[i];
                 if (!line.visible || !line.sprite)
                     continue;
                 line.pos = ZunVec3(48, panelTop + 12 + 28 * i, line.pos.z);
                 line.anchor = 3;
                 line.scale.x = line.prevScale.x = 352.f / 320;
-                line.scale.y = line.prevScale.y = 1.4f;
+                line.scale.y = line.prevScale.y = Ctr::EffectiveSettings().english ? line.scale.x : 1.4f;
                 g_AnmManager->DrawNoRotation(&line);
             }
         }
         return ZUN_SUCCESS;
     }
-    g_AnmManager->DrawInterpNoRotation(&this->msg.dialogueLines[0]);
-    g_AnmManager->DrawInterpNoRotation(&this->msg.dialogueLines[1]);
+    for (auto &line : msg.dialogueLines)
+        if (line.visible && line.sprite)
+            g_AnmManager->DrawInterpNoRotation(&line);
     g_AnmManager->DrawInterpNoRotation(&this->msg.introLines[0]);
     g_AnmManager->DrawInterpNoRotation(&this->msg.introLines[1]);
     return ZUN_SUCCESS;
@@ -1371,50 +1380,13 @@ void Gui::UpdateGui()
         }
         this->impl->activeTransitionQuads = activeTransitionQuads;
     }
-    if (this->impl->bonusScore.displayArg != GUI_DISPLAY_HIDDEN)
-    {
-        this->impl->bonusScore.prevPos = this->impl->bonusScore.pos;
-        if (this->impl->bonusScore.timer < 30)
-        {
-            this->impl->bonusScore.pos.x =
-                this->impl->bonusScore.timer.AsFloat() * -312.0f / 30.0f + 416.0f;
-        }
-        else
-        {
-            this->impl->bonusScore.pos.x = 104.0f;
-        }
-        if (this->impl->bonusScore.timer >= 250)
-        {
-            this->impl->bonusScore.displayArg = GUI_DISPLAY_HIDDEN;
-        }
-        ++this->impl->bonusScore.timer;
-    }
-    if (this->impl->statusPopup.displayArg != GUI_DISPLAY_HIDDEN)
-    {
-        this->impl->statusPopup.prevPos = this->impl->statusPopup.pos;
-        if (this->impl->statusPopup.timer < 30)
-        {
-            this->impl->statusPopup.pos.x =
-                this->impl->statusPopup.timer.AsFloat() * -312.0f / 30.0f + 416.0f;
-        }
-        else
-        {
-            this->impl->statusPopup.pos.x = 104.0f;
-        }
-        if (this->impl->statusPopup.timer >= 180)
-        {
-            this->impl->statusPopup.displayArg = GUI_DISPLAY_HIDDEN;
-        }
-        ++this->impl->statusPopup.timer;
-    }
-    if (this->impl->spellCardBonus.displayArg != GUI_DISPLAY_HIDDEN)
-    {
-        if (this->impl->spellCardBonus.timer >= 280)
-        {
-            this->impl->spellCardBonus.displayArg = GUI_DISPLAY_HIDDEN;
-        }
-        ++this->impl->spellCardBonus.timer;
-    }
+    const auto tickNotice = [](GuiFormattedText &notice, int duration) {
+        if (notice.displayArg != GUI_DISPLAY_HIDDEN && ++notice.timer >= duration)
+            notice.displayArg = GUI_DISPLAY_HIDDEN;
+    };
+    tickNotice(impl->bonusScore, bonusDuration);
+    tickNotice(impl->statusPopup, statusDuration);
+    tickNotice(impl->spellCardBonus, bonusDuration);
     if (this->impl->finishedStage == 1)
     {
         scoreBonus = 0;
@@ -1703,6 +1675,151 @@ void Gui::DrawGameScene()
     }
 }
 
+static void DrawOriginalSpellInfo(GuiImpl &gui)
+{
+    ZunBool leadingZeroSkipped;
+    i32 digitDivisor;
+    i32 digit;
+    Catk *catk;
+    i32 remainingBonus;
+    int i;
+    g_AnmManager->DrawNoRotation(&gui.spellcardBonusIndicator);
+    remainingBonus = g_EnemyManager.spellcardInfo.captureScore +
+                     g_EnemyManager.spellcardInfo.grazeBonusScore;
+    digitDivisor = 10000000;
+    leadingZeroSkipped = FALSE;
+    catk = &g_GameManager.catk[g_EnemyManager.spellcardInfo.spellcardIdx];
+    if (!g_EnemyManager.spellcardInfo.isCapturing)
+    {
+        remainingBonus = 0;
+    }
+    gui.captureBonusVm.pos = gui.spellcardBonusIndicator.pos;
+    gui.captureBonusVm.pos.x -= 40.0f;
+    for (i = 0; i < 8; i++)
+    {
+        digit = remainingBonus / digitDivisor;
+        if (digit != 0)
+        {
+            leadingZeroSkipped = TRUE;
+        }
+        if (leadingZeroSkipped || digitDivisor == 1)
+        {
+            gui.captureBonusVm.sprite =
+                g_AnmManager->GetSprite(digit + ANM_SPRITE_ASCII_DIGITS);
+            g_AnmManager->DrawNoRotation(&gui.captureBonusVm);
+        }
+        gui.captureBonusVm.pos.x += 7.0f;
+        remainingBonus %= digitDivisor;
+        digitDivisor /= 10;
+    }
+    digit = catk->numSuccessesPerShot[g_GameManager.shotTypeAndCharacter];
+    if (99 < digit)
+    {
+        digit = 99;
+    }
+    gui.captureBonusVm.pos.x += 36.0f;
+    if (digit / 10 != 0)
+    {
+        gui.captureBonusVm.sprite =
+            g_AnmManager->GetSprite(digit / 10 + ANM_SPRITE_ASCII_DIGITS);
+        g_AnmManager->DrawNoRotation(&gui.captureBonusVm);
+    }
+    gui.captureBonusVm.pos.x += 7.0f;
+    gui.captureBonusVm.sprite =
+        g_AnmManager->GetSprite(digit % 10 + ANM_SPRITE_ASCII_DIGITS);
+    g_AnmManager->DrawNoRotation(&gui.captureBonusVm);
+
+    digit = catk->numAttemptsPerShot[g_GameManager.shotTypeAndCharacter];
+    if (99 < digit)
+    {
+        digit = 99;
+    }
+    gui.captureBonusVm.pos.x += 14.0f;
+    if (digit / 10 != 0)
+    {
+        gui.captureBonusVm.sprite =
+            g_AnmManager->GetSprite(digit / 10 + ANM_SPRITE_ASCII_DIGITS);
+        g_AnmManager->DrawNoRotation(&gui.captureBonusVm);
+    }
+    gui.captureBonusVm.pos.x += 7.0f;
+    gui.captureBonusVm.sprite =
+        g_AnmManager->GetSprite(digit % 10 + ANM_SPRITE_ASCII_DIGITS);
+    g_AnmManager->DrawNoRotation(&gui.captureBonusVm);
+}
+
+static void DrawModernSpellInfo(const GuiImpl &gui)
+{
+    const auto &indicator = gui.spellcardBonusIndicator;
+    if (!indicator.visible || !indicator.sprite)
+        return;
+
+    // TH20 ascii.anm script 1 fades in at field Y + 21 over frames 90-120.
+    const int frame = indicator.currentTimeInScript.current;
+    const float fade = std::clamp((frame - 90) / 30.f, 0.f, 1.f);
+    if (fade == 0)
+        return;
+    AnmVm vm = gui.captureBonusVm;
+    vm.anchor = 3;
+    vm.color.bytes.a = static_cast<u8>(indicator.color.bytes.a * fade);
+    vm.prevColor = vm.color;
+    constexpr float infoTop = 16 + 21;
+    const float slide = std::max(0.f, gui.enemySpellcardName.pos.x - 256.f);
+
+    // TH07 packs both labels and a slash into sprite 131. Separate the labels
+    // so the history can change width and use TH20's counter positions.
+    const auto label = [&](int left, int width, float x) {
+        auto sprite = *indicator.sprite;
+        sprite.uvStart.x += left / sprite.textureWidth;
+        sprite.uvEnd.x = sprite.uvStart.x + width / sprite.textureWidth;
+        sprite.widthPx = width;
+        vm.sprite = &sprite;
+        vm.pos = ZunVec3(x + slide, infoTop - 3, 0);
+        g_AnmManager->DrawNoRotation(&vm);
+    };
+    label(0, 34, 230);
+    label(87, 34, 324);
+
+    // th20.exe 0x487622..0x487867 draws the bonus at 266, failure at 282
+    // and the per-shot history at 360. Keep the native TH07 font.
+    const auto text = [&](float x, const char *value) {
+        vm.pos = ZunVec3(x + slide, infoTop, 0);
+        vm.scale = vm.prevScale = {0.5f, 0.625f};
+        for (; *value; ++value)
+        {
+            if (*value != ' ')
+            {
+                vm.sprite = g_AnmManager->GetSprite(ANM_SPRITE_ASCII_LARGE_FONT + *value - 1);
+                g_AnmManager->DrawNoRotation(&vm);
+            }
+            vm.pos.x += 7;
+        }
+    };
+    const auto &spell = g_EnemyManager.spellcardInfo;
+    char value[16];
+    if (spell.isCapturing)
+    {
+        std::snprintf(value, sizeof(value), "%8d", spell.captureScore + spell.grazeBonusScore);
+        text(266, value);
+    }
+    else
+        text(282, "FAILED");
+
+    const auto &record = g_GameManager.catk[spell.spellcardIdx];
+    const int shot = g_GameManager.shotTypeAndCharacter;
+    const int captures = record.numSuccessesPerShot[shot];
+    const int attempts = record.numAttemptsPerShot[shot];
+    if (captures >= 100)
+        text(360, "MASTER");
+    else
+    {
+        if (attempts >= 100)
+            std::snprintf(value, sizeof(value), "%02d/99+", captures);
+        else
+            std::snprintf(value, sizeof(value), "%02d/%02d", captures, attempts);
+        text(360, value);
+    }
+}
+
 void Gui::DrawStageElements()
 {
     ZunVec3 timerPos;
@@ -1714,11 +1831,6 @@ void Gui::DrawStageElements()
     ZunRect healthBarRect;
     u32 color1;
     u32 color2;
-    ZunBool leadingZeroSkipped;
-    i32 digitDivisor;
-    i32 digit;
-    Catk *catk;
-    i32 remainingBonus;
     ZunVec3 oldPos;
     i32 i;
 
@@ -1774,68 +1886,10 @@ void Gui::DrawStageElements()
             g_AnmManager->offset.y = savedOffsetY + progress * (fieldTop + title.sprite->heightPx * 0.5f - 40.f);
         g_AnmManager->DrawInterp(&this->impl->enemySpellcardName);
         g_AnmManager->offset.y = savedOffsetY;
-        g_AnmManager->DrawNoRotation(&this->impl->spellcardBonusIndicator);
-        remainingBonus = g_EnemyManager.spellcardInfo.captureScore +
-                         g_EnemyManager.spellcardInfo.grazeBonusScore;
-        digitDivisor = 10000000;
-        leadingZeroSkipped = FALSE;
-        catk = &g_GameManager.catk[g_EnemyManager.spellcardInfo.spellcardIdx];
-        if (!g_EnemyManager.spellcardInfo.isCapturing)
-        {
-            remainingBonus = 0;
-        }
-        this->impl->captureBonusVm.pos = this->impl->spellcardBonusIndicator.pos;
-        this->impl->captureBonusVm.pos.x -= 40.0f;
-        for (i = 0; i < 8; i++)
-        {
-            digit = remainingBonus / digitDivisor;
-            if (digit != 0)
-            {
-                leadingZeroSkipped = TRUE;
-            }
-            if (leadingZeroSkipped || digitDivisor == 1)
-            {
-                this->impl->captureBonusVm.sprite =
-                    g_AnmManager->GetSprite(digit + ANM_SPRITE_ASCII_DIGITS);
-                g_AnmManager->DrawNoRotation(&this->impl->captureBonusVm);
-            }
-            this->impl->captureBonusVm.pos.x += 7.0f;
-            remainingBonus %= digitDivisor;
-            digitDivisor /= 10;
-        }
-        digit = catk->numSuccessesPerShot[g_GameManager.shotTypeAndCharacter];
-        if (99 < digit)
-        {
-            digit = 99;
-        }
-        this->impl->captureBonusVm.pos.x += 36.0f;
-        if (digit / 10 != 0)
-        {
-            this->impl->captureBonusVm.sprite =
-                g_AnmManager->GetSprite(digit / 10 + ANM_SPRITE_ASCII_DIGITS);
-            g_AnmManager->DrawNoRotation(&this->impl->captureBonusVm);
-        }
-        this->impl->captureBonusVm.pos.x += 7.0f;
-        this->impl->captureBonusVm.sprite =
-            g_AnmManager->GetSprite(digit % 10 + ANM_SPRITE_ASCII_DIGITS);
-        g_AnmManager->DrawNoRotation(&this->impl->captureBonusVm);
-
-        digit = catk->numAttemptsPerShot[g_GameManager.shotTypeAndCharacter];
-        if (99 < digit)
-        {
-            digit = 99;
-        }
-        this->impl->captureBonusVm.pos.x += 14.0f;
-        if (digit / 10 != 0)
-        {
-            this->impl->captureBonusVm.sprite =
-                g_AnmManager->GetSprite(digit / 10 + ANM_SPRITE_ASCII_DIGITS);
-            g_AnmManager->DrawNoRotation(&this->impl->captureBonusVm);
-        }
-        this->impl->captureBonusVm.pos.x += 7.0f;
-        this->impl->captureBonusVm.sprite =
-            g_AnmManager->GetSprite(digit % 10 + ANM_SPRITE_ASCII_DIGITS);
-        g_AnmManager->DrawNoRotation(&this->impl->captureBonusVm);
+        if (Ctr::settings.modern)
+            DrawModernSpellInfo(*impl);
+        else
+            DrawOriginalSpellInfo(*impl);
     }
     if (this->impl->stageClearBg.activeSpriteIdx >= 0)
     {

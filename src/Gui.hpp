@@ -128,8 +128,8 @@ struct GuiMsgVm
     {
         portraits[0].UpdatePrev();
         portraits[1].UpdatePrev();
-        dialogueLines[0].UpdatePrev();
-        dialogueLines[1].UpdatePrev();
+        for (auto &line : dialogueLines)
+            line.UpdatePrev();
         introLines[0].UpdatePrev();
         introLines[1].UpdatePrev();
     }
@@ -140,7 +140,7 @@ struct GuiMsgVm
     ZunTimer timer;
     i32 framesElapsedDuringPause;
     AnmVm portraits[2];
-    AnmVm dialogueLines[2];
+    AnmVm dialogueLines[3];
     AnmVm introLines[2];
     u32 textColorsA[4];
     u32 textColorsB[4];

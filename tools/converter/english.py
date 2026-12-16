@@ -12,7 +12,39 @@ from convert_3ds import write_pack, rgba8, tiled
 from converter import dialogue, music_room
 
 
-def translate_script(data, patch):
+def wrap_dialogue(lines, font):
+    # Preserve authored breaks where possible. Minimize row count first, then
+    # balance the widths so the final row is not a single trailing word.
+    def wrap(text):
+        words = text.split()
+        widths = [font.getlength(word) for word in words]
+        space = font.getlength(" ")
+        best = [(0, 0, [])]
+        for end in range(1, len(words) + 1):
+            choices = []
+            width = 0
+            for start in reversed(range(end)):
+                width += widths[start]
+                if width > 632:
+                    break
+                count, cost, rows = best[start]
+                choices.append((count + 1, cost + (632 - width) ** 2,
+                                rows + [" ".join(words[start:end])]))
+                width += space
+            if not choices:
+                raise ValueError(f"Dialogue word exceeds strip width: {words[end - 1]}")
+            best.append(min(choices))
+        return best[-1][2] or [""]
+
+    rows = [row for line in lines for row in (wrap(line) if font.getlength(line) > 632 else [line])]
+    if len(rows) > 3:
+        rows = wrap(" ".join(lines))
+    if len(rows) > 3:
+        raise ValueError(f"Dialogue exceeds three rows: {lines}")
+    return rows
+
+
+def translate_script(data, patch, font):
     # MSG entries can alias the same script. Rebuild each physical script once.
     count = struct.unpack_from("<I", data)[0]
     offsets = struct.unpack_from(f"<{count}I", data, 4)
@@ -37,10 +69,13 @@ def translate_script(data, patch):
                     key = f"{group}_{seen[group]}"
                     seen[group] += 1
                     lines = boxes[key]["lines"]
+                    # Remove popup annotations before measuring visible dialogue.
+                    lines = [re.sub(r"<i\$([^>]+)>", r"\1", text).partition("\x14")[0].rstrip()
+                             for text in lines]
+                    if opcode == 3:
+                        lines = wrap_dialogue(lines, font)
                     for index, text in enumerate(lines):
-                        # thcrap popup annotations do not belong in the dialogue strip.
-                        text = re.sub(r"<i\$([^>]+)>", r"\1", text)
-                        encoded = text.partition("\x14")[0].rstrip().encode("utf8") + b"\0"
+                        encoded = text.encode("utf8") + b"\0"
                         encoded += bytes(-len(encoded) % 4)
                         output.extend(struct.pack("<HBBHH", time, opcode, len(encoded) + 4, speaker, index))
                         output.extend(encoded)
@@ -160,10 +195,11 @@ def build(archive, dest, resources):
         return json.loads((source / name).read_text(encoding="utf8"))
 
     title_pages(archive, dest, source)
+    font = dialogue.dialogue_font(dest.parent, True)
     scripts = {}
     for stage in range(1, 9):
         name = f"msg{stage}.dat"
-        scripts[name] = translate_script(archive.read(name), read_json(name + ".jdiff"))
+        scripts[name] = translate_script(archive.read(name), read_json(name + ".jdiff"), font)
 
     class Messages:
         def read(self, name):
