@@ -2,21 +2,17 @@
 
 <img src="tools/icon/icon.png" width="48" height="48" alt="Touhou 7 icon" />
 
-A Nintendo 3DS port of **Touhou Youyoumu ~ Perfect Cherry Blossom** with additional quality-of-life features, based on [some100/th07](https://github.com/some100/th07).
-
-Compatible with both **Old and New Nintendo 3DS and 2DS**.
-
-You'll need the original PC game files.
+Touhou 7 for the 3DS is a port of **Touhou Youyoumu ~ Perfect Cherry Blossom** for Old and New Nintendo 3DS and 2DS systems. It builds on [some100/th07](https://github.com/some100/th07).
 
 ## Features
 
-- **Custom Practice** lets you start at a stage section, boss attack, spell card, or specific frame.
-- Original 4:3 layout and two layouts with a larger playfield on the top screen.
-- Original and new player sprites.
-- Toggle shooting and focus, plus remappable controls.
-- Adjustable **Point of Collection** behavior lets you collect at max power or at any power.
-- Optional circular boss health bars, focus hitbox indicator, rank display, and FPS counter.
-- English and Japanese language selection, including dialogue, endings, spell names, and Music Room commentary.
+- Start Custom Practice at a stage section, boss attack, spell card or specific frame.
+- Play in the original 4:3 layout or choose one of two layouts with a larger playfield on the top screen.
+- Choose the original or new player sprites.
+- Remap controls and set shooting and focus to toggle on a button press.
+- Use the Point of Collection at any power level or only at full power.
+- Show circular boss health bars, a focus hitbox indicator, rank and frame rate.
+- Play in Japanese or English, including dialogue, endings, spell names and Music Room commentary.
 
 See [new features and settings](docs/features.md).
 
@@ -60,20 +56,20 @@ To play in English, go to **Option > Content > Language**, select **English**, a
 
 Change bindings in **Option > Controls > Key Config**.
 
-## Bugs
+## Reporting bugs
 
 Report problems in [Issues](https://github.com/ItsPoofy/th07-3ds/issues). Include your console model or emulator version, the build you used, and the steps to reproduce the problem. For crashes, attach `/3ds/th07/startup.txt` and a Luma crash dump if available.
 
-## Building
+## Building from source
 
-See [Build from source](docs/build.md).
+See the [build instructions](docs/build.md) for the 3DSX.
 
 ## Credits
 
-- **ZUN / Team Shanghai Alice** — original game.
-- **[some100/th07](https://github.com/some100/th07)** — Touhou 7 decompilation and portable engine.
-- **ItsPoofy** — 3DS port.
-- **[thprac](https://github.com/touhouworldcup/thprac)** — Custom Practice reference.
-- **[Touhou Patch Center](https://www.thpatch.net/wiki/Th07/Images/en)** — English translation and artwork.
-- **[GensokyoClub/th06](https://github.com/GensokyoClub/th06)** and **[GensokyoClub/th08](https://github.com/GensokyoClub/th08)** — shared engine references and LZSS decompression.
-- **EstexNT** — [MSVC port of the var_order pragma](https://gist.github.com/EstexNT/e98a1384b906a3eedaaa3eeb7e58cd9d).
+- ZUN / Team Shanghai Alice (original game)
+- [some100/th07](https://github.com/some100/th07) (Touhou 7 decompilation and portable engine)
+- ItsPoofy (3DS port)
+- [thprac](https://github.com/touhouworldcup/thprac) (Custom Practice reference)
+- [Touhou Patch Center](https://www.thpatch.net/wiki/Th07/Images/en) (English translation and artwork)
+- [GensokyoClub/th06](https://github.com/GensokyoClub/th06) and [GensokyoClub/th08](https://github.com/GensokyoClub/th08) (shared engine references and LZSS decompression)
+- EstexNT ([MSVC port of the var_order pragma](https://gist.github.com/EstexNT/e98a1384b906a3eedaaa3eeb7e58cd9d))
