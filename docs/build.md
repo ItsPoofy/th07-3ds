@@ -20,6 +20,16 @@ cmake --build ../th07-build
 
 Copy `../th07-build/th07.3dsx` to the SD card and follow the [installation instructions](../README.md#installation).
 
+## Package the CIA
+
+Install [makerom v0.18.4](https://github.com/3DSGuy/Project_CTR/releases/tag/makerom-v0.18.4) and [bannertool](https://github.com/Epicpkmn11/bannertool/releases). After the standard build, run the following command.
+
+```powershell
+python tools/package_cia.py ../th07-build --makerom /path/to/makerom --bannertool /path/to/bannertool
+```
+
+The output is `../th07-build/th07.cia`. Its title ID is `000400000F707000`.
+
 ## Game assets
 
 The standard build reads converted assets from `/3ds/th07/assets/`. The converter takes `th07.dat` and `thbgm.dat` from your PC installation.

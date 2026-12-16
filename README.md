@@ -39,13 +39,23 @@ Screenshots taken in Azahar at 3× internal resolution for the first row and 8×
 
 ## Installation
 
-1. Put `TH07-Asset-Converter.exe` in a writable folder on your PC, separate from the game folder.
+1. Download `TH07-Asset-Converter.exe` and either `th07.3dsx` or `th07.cia` from the [latest release](https://github.com/ItsPoofy/th07-3ds/releases/latest). Put the converter in a writable folder on your PC, separate from the game folder.
 2. Run it and select the folder containing `th07.dat` and `thbgm.dat`.
 3. Wait for **Assets ready**. The converter creates an `assets` folder beside the executable.
 4. Copy that folder to `/3ds/th07/assets/` on your SD card. You can also transfer files wirelessly with [FTPD](https://github.com/mtheall/ftpd).
-5. Copy `th07.3dsx` to `/3ds/th07/` and launch Touhou 7 from the Homebrew Launcher.
+
+Choose how to launch the game.
+
+- **Homebrew Launcher:** Copy `th07.3dsx` to `/3ds/th07/`.
+- **HOME Menu:** Install `th07.cia` with FBI from your SD card, or choose **Remote Install > Scan QR Code** in FBI and scan the code below.
+
+[![Download the latest CIA with FBI](docs/download-cia-qr.png)](https://github.com/ItsPoofy/th07-3ds/releases/latest/download/th07.cia)
 
 To play in English, go to **Option > Content > Language**, select **English**, and return to the title screen.
+
+## Updates
+
+Open **Option > Check for Updates** and press A to install. The updater downloads the `.bin` files and `bunbunmaru.txt` automatically. If a download stops, check again to resume it.
 
 ## Controls
 

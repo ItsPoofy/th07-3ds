@@ -1,0 +1,42 @@
+name: Bunbunmaru release package
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "pyinstaller==6.22.3"
+      - name: Build and verify the update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$TAG" = "v$(jq -r .version updates.json)"
+          gh release download "$TAG" -D binaries -p th07.3dsx -p th07.cia -p TH07-Asset-Converter.exe
+          python tools/update_assets.py binaries/TH07-Asset-Converter.exe ui
+          python external/Bunbunmaru/package.py updates.json binaries ui update
+          if gh release download "$TAG" -D existing -p bunbunmaru.txt; then
+            cmp existing/bunbunmaru.txt update/bunbunmaru.txt
+          else
+            gh release upload "$TAG" update/*.bin
+            gh release upload "$TAG" update/bunbunmaru.txt
+          fi
