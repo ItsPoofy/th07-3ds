@@ -6,6 +6,7 @@
 #include "Rng.hpp"
 #include "Supervisor.hpp"
 #include "graphics/ZunGraphics.hpp"
+#include "ctr/FocusEffect.hpp"
 
 void ScreenEffect::Clear(ZunColor color)
 {
@@ -139,6 +140,7 @@ u32 ScreenEffect::OnDrawFullScreenColor(ScreenEffect *arg)
     g_Supervisor.gfxDevice->SetViewport(g_Supervisor.viewport);
 
     u32 drawAlpha = utils::Lerp(arg->prevAlpha, arg->alpha, g_RenderAlpha);
+    Ctr::FocusEffect::Veil(drawAlpha << 24);
     ScreenEffect::DrawSquare(&rect, drawAlpha << 24 | arg->args[0]);
     return 1;
 }
@@ -173,6 +175,7 @@ u32 ScreenEffect::OnDrawPlayAreaColor(ScreenEffect *arg)
     rect.bottom = 464.0f;
 
     u32 drawAlpha = utils::Lerp(arg->prevAlpha, arg->alpha, g_RenderAlpha);
+    Ctr::FocusEffect::Veil(drawAlpha << 24);
     ScreenEffect::DrawSquare(&rect, drawAlpha << 24 | arg->args[0]);
     return 1;
 }
@@ -216,6 +219,7 @@ u32 ScreenEffect::OnDrawPlayAreaPulseColor(ScreenEffect *arg)
     rect.right = 416.0f;
     rect.bottom = 464.0f;
     u32 drawAlpha = utils::Lerp(arg->prevAlpha, arg->alpha, g_RenderAlpha);
+    Ctr::FocusEffect::Veil(drawAlpha << 24);
     ScreenEffect::DrawSquare(&rect, drawAlpha << 24 | (arg->args[1] & 0xffffff));
     return 1;
 }

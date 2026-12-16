@@ -4,6 +4,7 @@
 #include <citro2d.h>
 #include <deque>
 #include <touhou_ctr/FogTable.hpp>
+#include <touhou_ctr/PixelMath.hpp>
 #include <touhou_ctr/QuadBatch.hpp>
 #include <touhou_ctr/StateCache.hpp>
 #include <touhou_ctr/SpriteVertex.hpp>
@@ -41,6 +42,7 @@ class Renderer final : public ZunGraphics
     bool wideMenu = false, clipResult = false;
     bool gameplay = false, gameplayUi = false, needsUiClear = false;
     float worldScale = 1.f;
+    TouhouCtr::PixelGrid<TouhouCtr::RoundHalfUp> grid{1, 1};
     ZunViewport viewport{0, 0, 640, 480, 0, 1};
     ZunMatrix matrices[4];
     ZunColor factor{0xffffffff}, clearColor{}, fogColor{};
@@ -66,6 +68,8 @@ class Renderer final : public ZunGraphics
     void BeginScene(bool game);
     void BeginGameplayUi();
     float WorldScale() const { return worldScale; }
+    // Pixel snapping for the layer being drawn.
+    const auto &Grid() const { return grid; }
     void BeginWideMenu()
     {
         wideMenu = true;

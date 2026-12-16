@@ -277,6 +277,7 @@ static void Decorations(float x, float y, float scale)
 {
     if (!g_GameManager.notInMenu || g_GameManager.isInPauseMenu || g_GameManager.isInRetryMenu)
     {
+        FocusEffect::TakeVeil();
         return;
     }
     FocusEffect::Draw(x, y, scale);

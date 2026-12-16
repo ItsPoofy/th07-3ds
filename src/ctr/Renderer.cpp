@@ -174,6 +174,7 @@ void Renderer::BeginScene(bool game)
     gameplay = game;
     gameplayUi = false;
     worldScale = !game ? 1.f : settings.mode == Original ? .5f : 240.f / 448.f;
+    grid = {worldScale, 1 / worldScale};
     dirty = true;
 }
 
@@ -205,6 +206,7 @@ void Renderer::BeginGameplayUi()
         state.Invalidate();
     }
     gameplayUi = true;
+    grid = {1, 1};
     dirty = true;
 }
 

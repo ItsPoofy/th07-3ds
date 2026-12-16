@@ -682,7 +682,18 @@ ZunResult AnmManager::DrawInner(AnmVm *vm, u32 drawFlags)
     g_QuadVertices[3].pos.x += this->offset.x;
     g_QuadVertices[3].pos.y += this->offset.y;
 
-    if ((drawFlags & 1) != 0)
+    const auto &grid = static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->Grid();
+    if ((drawFlags & 1) != 0 && !grid.Unit())
+    {
+        float x0, x1, y0, y1;
+        grid.Span(g_QuadVertices[0].pos.x, g_QuadVertices[1].pos.x - g_QuadVertices[0].pos.x, x0, x1);
+        grid.Span(g_QuadVertices[0].pos.y, g_QuadVertices[2].pos.y - g_QuadVertices[0].pos.y, y0, y1);
+        g_QuadVertices[0].pos.x = g_QuadVertices[2].pos.x = x0;
+        g_QuadVertices[1].pos.x = g_QuadVertices[3].pos.x = x1;
+        g_QuadVertices[0].pos.y = g_QuadVertices[1].pos.y = y0;
+        g_QuadVertices[2].pos.y = g_QuadVertices[3].pos.y = y1;
+    }
+    else if ((drawFlags & 1) != 0)
     {
         // Bit-identical to floorf(x + 0.5f) without the libm call.
         using TouhouCtr::RoundHalfUp;

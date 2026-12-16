@@ -18,6 +18,7 @@ namespace
 PackedSprite ring, dot;
 float frames = 0;
 float opacity = 0;
+float veil = 1;
 
 bool Available()
 {
@@ -43,6 +44,19 @@ void Reset()
 {
     opacity = 0;
     frames = 0;
+    veil = 1;
+}
+
+void Veil(unsigned color)
+{
+    veil *= (255 - (color >> 24)) / 255.f;
+}
+
+float TakeVeil()
+{
+    const float shown = veil;
+    veil = 1;
+    return shown;
 }
 
 void Update()
@@ -59,14 +73,15 @@ void Update()
 
 void Draw(float left, float top, float scale)
 {
-    if (opacity <= 0 || !Available())
+    const float shown = TakeVeil();
+    if (opacity <= 0 || shown <= 0 || !Available())
     {
         return;
     }
     const auto pos = g_Player.prevPos.Lerp(g_Player.pos, g_RenderAlpha);
     const float x = left + pos.x * scale;
     const float y = top + pos.y * scale;
-    const unsigned alpha = unsigned(255 * opacity * opacity * (3 - 2 * opacity));
+    const unsigned alpha = unsigned(255 * shown * opacity * opacity * (3 - 2 * opacity));
     C2D_ImageTint tint;
     C2D_PlainImageTint(&tint, C2D_Color32(255, 255, 255, alpha), 0);
     C2D_Flush();
