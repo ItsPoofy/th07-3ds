@@ -5,8 +5,7 @@
 #include <deque>
 #include <touhou_ctr/FogTable.hpp>
 #include <touhou_ctr/PixelMath.hpp>
-#include <touhou_ctr/QuadBatch.hpp>
-#include <touhou_ctr/StateCache.hpp>
+#include <touhou_ctr/SpritePipeline.hpp>
 #include <touhou_ctr/SpriteVertex.hpp>
 
 namespace Ctr
@@ -23,14 +22,11 @@ struct Texture
 class Renderer final : public ZunGraphics
 {
     static constexpr unsigned Capacity = 49152;
+    TouhouCtr::SpritePipeline<Vertex> pipeline;
     Vertex *arena{};
-    TouhouCtr::QuadBatch quads;
-    TouhouCtr::StateCache state;
     unsigned cursor{}, batchStart{};
     C3D_RenderTarget *target{};
     C3D_Tex scene{};
-    shaderProgram_s program{};
-    DVLB_s *shader{};
     int clip{}, uv{};
     bool initialized{}, open{}, dirty = true, lastScreen{};
     bool enabled[4]{};

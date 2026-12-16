@@ -145,24 +145,7 @@ struct AnmRawInstr
 };
 static_assert(sizeof(AnmRawInstr) == 0x8);
 
-struct AnmVmBase
-{
-    ZunVec3 rotation;
-    ZunVec3 prevRotation;
-    ZunVec3 angleVel;
-    Float2 scale;
-    Float2 prevScale;
-    Float2 scaleGrowth;
-    Float2 uvScrollPos;
-    Float2 prevUvScrollPos;
-    ZunTimer currentTimeInScript;
-    ZunTimer waitTimer;
-    ZunTimer interpStartTimes[5]; /* pos = 0, color, alpha, rotate, scale
-                                            in that order */
-    ZunTimer interpEndTimes[5];
-};
-
-struct AnmVm : AnmVmBase
+struct AnmVm
 {
     AnmVm()
     {
@@ -210,20 +193,8 @@ struct AnmVm : AnmVmBase
     i32 GetVarValue(i32 arg);
     void Initialize();
 
-    u8 easeModes[5];
-    // pad 3
-    i32 intVars1[4];
-    f32 floatVars[4];
-    i32 intVars2[2];
-    Float2 uvScrollVel;
-    ZunMatrix baseTransformMatrix;
-    ZunMatrix matrix;
-    ZunMatrix worldTransformMatrix;
-    ZunMatrix uvMatrix;
-    ZunColor color;
-    ZunColor color2;
-    ZunColor prevColor;
-    ZunColor prevColor2;
+    // Script ticks, UpdatePrev and draws read these fields for every live VM
+    // each frame. Initialize clears this block.
     union {
         u32 flags;
         struct
@@ -248,15 +219,45 @@ struct AnmVm : AnmVmBase
     };
     i16 autoRotate;
     i16 pendingInterrupt;
+    ZunColor color;
+    ZunColor prevColor;
+    ZunColor color2;
+    ZunColor prevColor2;
+    ZunVec3 rotation;
+    ZunVec3 prevRotation;
+    ZunVec3 angleVel;
+    Float2 scale;
+    Float2 prevScale;
+    Float2 scaleGrowth;
+    Float2 uvScrollPos;
+    Float2 prevUvScrollPos;
+    Float2 uvScrollVel;
+    ZunTimer currentTimeInScript;
+    ZunTimer interpEndTimes[5]; /* pos = 0, color, alpha, rotate, scale
+                                            in that order */
+    // Hot fields that Initialize keeps.
     ZunVec3 pos;
     ZunVec3 prevPos;
+    AnmRawInstr *currentInstruction;
+    AnmLoadedSprite *sprite;
+    // Initialize clears this block too.
+    ZunTimer waitTimer;
+    ZunTimer interpStartTimes[5];
+    u8 easeModes[5];
+    // pad 3
+    i32 intVars1[4];
+    f32 floatVars[4];
+    i32 intVars2[2];
+    ZunMatrix baseTransformMatrix;
+    ZunMatrix matrix;
+    ZunMatrix worldTransformMatrix;
+    ZunMatrix uvMatrix;
+    // Initialize keeps the rest.
     i16 activeSpriteIdx;
     i16 baseSpriteIdx;
     i16 anmFileIdx;
     // pad 2
     AnmRawInstr *beginningOfScript;
-    AnmRawInstr *currentInstruction;
-    AnmLoadedSprite *sprite;
     ZunVec3 posInterpInitial;
     ZunVec3 posInterpFinal;
     ZunVec3 rotateInterpInitial;

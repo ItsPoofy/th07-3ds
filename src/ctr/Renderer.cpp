@@ -37,20 +37,13 @@ bool Renderer::Init()
     C3D_TexSetFilter(&scene, GPU_LINEAR, GPU_LINEAR);
     C3D_TexSetWrap(&scene, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     target = C3D_RenderTargetCreateFromTex(&scene, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH24);
-    shader = DVLB_ParseFile((u32 *)touhou_ctr_sprite_shader, sizeof(touhou_ctr_sprite_shader));
-    if (!target || !shader)
+    if (!target || !pipeline.Initialize(touhou_ctr_sprite_shader, sizeof(touhou_ctr_sprite_shader), Capacity))
     {
         return false;
     }
-    shaderProgramInit(&program);
-    shaderProgramSetVsh(&program, &shader->DVLE[0]);
-    clip = shaderInstanceGetUniformLocation(program.vertexShader, "clipRows");
-    uv = shaderInstanceGetUniformLocation(program.vertexShader, "textureRows");
-    arena = (Vertex *)linearAlloc(Capacity * sizeof(Vertex));
-    if (!arena || !quads.Initialize(arena) || clip < 0 || uv < 0)
-    {
-        return false;
-    }
+    arena = pipeline.Arena();
+    clip = pipeline.ClipLocation();
+    uv = pipeline.TextureLocation();
     for (auto &m : matrices)
     {
         m.Identity();
@@ -81,13 +74,8 @@ void Renderer::Exit()
     {
         C3D_TexDelete(&scene);
     }
-    if (shader)
-    {
-        shaderProgramFree(&program);
-        DVLB_Free(shader);
-    }
-    quads.Shutdown();
-    linearFree(arena);
+    pipeline.Shutdown();
+    arena = nullptr;
     C3D_Fini();
     gfxExit();
     initialized = false;
@@ -110,24 +98,12 @@ void Renderer::BeginFrame()
     wideMenu = clipResult = false;
     dirty = true;
     textureValid = false;
-    // FrameBegin follows citro2d composition, which changes citro3d state directly.
-    state.Invalidate();
-    quads.Invalidate();
     fogDirty = true;
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
     C3D_FrameDrawOn(target);
-    C3D_BindProgram(&program);
-    auto *a = C3D_GetAttrInfo();
-    AttrInfo_Init(a);
-    AttrInfo_AddLoader(a, 0, GPU_FLOAT, 3);
-    AttrInfo_AddLoader(a, 1, GPU_FLOAT, 2);
-    AttrInfo_AddLoader(a, 2, GPU_UNSIGNED_BYTE, 4);
-    C3D_CullFace(GPU_CULL_NONE);
+    // FrameBegin follows citro2d composition, which changes citro3d state directly.
+    pipeline.Bind();
     C3D_DepthMap(true, 1, 1);
-    for (int i = 0; i < 6; ++i)
-    {
-        C3D_TexEnvInit(C3D_GetTexEnv(i));
-    }
 }
 void Renderer::EndFrame()
 {
@@ -201,9 +177,9 @@ void Renderer::BeginGameplayUi()
         auto *env = C3D_GetTexEnv(0);
         C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR);
         C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-        quads.DrawArrays(GPU_TRIANGLE_STRIP, cursor, 4);
+        pipeline.quads.DrawArrays(GPU_TRIANGLE_STRIP, cursor, 4);
         cursor += 4;
-        state.Invalidate();
+        pipeline.state.Invalidate();
     }
     gameplayUi = true;
     grid = {1, 1};
@@ -260,7 +236,7 @@ void Renderer::SetTransformMatrix(TransformMatrix index, const ZunMatrix &m)
 void Renderer::ApplyFog(bool screen)
 {
     const bool active = enabled[CAPS_FOG] && !screen && farFog > nearFog;
-    state.SetFog(active);
+    pipeline.state.SetFog(active);
     if (!active)
     {
         return;
@@ -272,7 +248,7 @@ void Renderer::ApplyFog(bool screen)
         C3D_FogLutBind(&fogTables.For({p[2][2], p[2][3], p[3][2], p[3][3], 0, 1, nearFog, farFog}));
         fogDirty = false;
     }
-    state.SetFogColor(C2D_Color32(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
+    pipeline.state.SetFogColor(C2D_Color32(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
 }
 void Renderer::Apply(bool screen, bool textured)
 {
@@ -294,8 +270,8 @@ void Renderer::Apply(bool screen, bool textured)
         const auto x = TouhouCtr::RasterizeAxis(v.x, v.width, scale, 1);
         const auto y = TouhouCtr::RasterizeAxis(480 - v.y - v.height, v.height, scale, 1);
         const int left = x.origin + (gameplayUi ? UiLeft : 0);
-        state.SetViewport(left, y.origin, x.extent, y.extent);
-        state.SetScissor(left, y.origin, left + x.extent, y.origin + y.extent);
+        pipeline.state.SetViewport(left, y.origin, x.extent, y.extent);
+        pipeline.state.SetScissor(left, y.origin, left + x.extent, y.origin + y.extent);
         ZunMatrix m;
         if (screen)
         {
@@ -310,16 +286,7 @@ void Renderer::Apply(bool screen, bool textured)
             m = matrices[MATRIX_MODEL] * matrices[MATRIX_VIEW] * matrices[MATRIX_PROJECTION];
         }
         // Preserve fractional placement when rounding the native viewport.
-        for (auto &row : m.m)
-        {
-            row[0] = row[0] * x.clipScale + row[3] * x.clipOffset;
-            row[1] = row[1] * y.clipScale + row[3] * y.clipOffset;
-            row[2] = (row[2] - row[3]) * 0.5f;
-        }
-        for (int r = 0; r < 4; r++)
-        {
-            state.SetClipRow(clip, r, FVec4_New(m.m[0][r], m.m[1][r], m.m[2][r], m.m[3][r]));
-        }
+        pipeline.SetClip(m.m, x, y, true, [](float z, float w) { return (z - w) * 0.5f; });
         dirty = false;
         lastScreen = screen;
     }
@@ -334,18 +301,18 @@ void Renderer::Apply(bool screen, bool textured)
         const auto &t = matrices[MATRIX_TEXTURE].m;
         if (screen)
         {
-            state.SetTextureRows(uv, FVec4_New(sx, 0, 0, 0), FVec4_New(0, -sy, 0, 1));
+            pipeline.state.SetTextureRows(uv, FVec4_New(sx, 0, 0, 0), FVec4_New(0, -sy, 0, 1));
         }
         else
         {
-            state.SetTextureRows(uv, FVec4_New(t[0][0] * sx, t[1][0] * sx, t[2][0] * sx, 0),
+            pipeline.state.SetTextureRows(uv, FVec4_New(t[0][0] * sx, t[1][0] * sx, t[2][0] * sx, 0),
                                  FVec4_New(-t[0][1] * sy, -t[1][1] * sy, -t[2][1] * sy, 1));
         }
         uvDirty = false;
     }
     if (textureChanged)
     {
-        state.SetTexture(textured ? &tex.gpu : nullptr);
+        pipeline.state.SetTexture(textured ? &tex.gpu : nullptr);
         appliedTexture = textureId;
         textureValid = true;
     }
@@ -361,10 +328,10 @@ void Renderer::Apply(bool screen, bool textured)
     };
     const auto [rgbSource, rgbFunction] = stage(ops[0]);
     const auto [alphaSource, alphaFunction] = stage(ops[1]);
-    state.SetCombiner({rgbSource, arg, alphaSource, arg, rgbFunction, alphaFunction,
+    pipeline.state.SetCombiner({rgbSource, arg, alphaSource, arg, rgbFunction, alphaFunction,
                        argument == TEX_ARG_TEXTURE ? 0xffffffff : C2D_Color32(c.r, c.g, c.b, c.a)});
-    state.SetAlphaTest(enabled[CAPS_ALPHA_TEST], GPU_GEQUAL, alpha);
-    state.SetDepthTest(enabled[CAPS_DEPTH_TEST],
+    pipeline.state.SetAlphaTest(enabled[CAPS_ALPHA_TEST], GPU_GEQUAL, alpha);
+    pipeline.state.SetDepthTest(enabled[CAPS_DEPTH_TEST],
                        depthFunc == DEPTH_FUNC_ALWAYS ? GPU_ALWAYS : GPU_LEQUAL,
                        depthWrite && enabled[CAPS_DEPTH_TEST] ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
     auto src = enabled[CAPS_BLEND] && source == BLEND_ALPHA ? GPU_SRC_ALPHA : GPU_ONE;
@@ -375,7 +342,7 @@ void Renderer::Apply(bool screen, bool textured)
     }
     // Accumulate coverage independently. Additive effects contribute light only.
     const auto alphaSrc = gameplayUi ? (dst == GPU_ONE ? GPU_ZERO : GPU_ONE) : src;
-    state.SetBlend(src, dst, alphaSrc, dst);
+    pipeline.state.SetBlend(src, dst, alphaSrc, dst);
 }
 bool Renderer::PushQuad(const VertexTex1DiffuseXyzrhw *v)
 {
@@ -400,7 +367,7 @@ void Renderer::DrawQuads(u32 count)
         return;
     }
     Apply(true, true);
-    quads.Draw(batchStart, count);
+    pipeline.quads.Draw(batchStart, count);
 }
 void Renderer::DrawPrimitive(PrimitiveType type, i32 first, i32 count)
 {
@@ -456,6 +423,6 @@ void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, 
     {
         primitive = GPU_TRIANGLE_FAN;
     }
-    quads.DrawArrays(primitive, cursor - size, size);
+    pipeline.quads.DrawArrays(primitive, cursor - size, size);
 }
 } // namespace Ctr

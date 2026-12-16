@@ -62,7 +62,7 @@ void Renderer::SetTextureFilter()
     {
         C3D_TexSetFilter(&t, GPU_LINEAR, GPU_LINEAR);
         textureValid = false;
-        state.InvalidateTexture();
+        pipeline.state.InvalidateTexture();
     }
 }
 void Renderer::SetTextureImage(u32 w, u32 h, PixelFormat, PixelDataType type, const void *data)

@@ -240,9 +240,9 @@ void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned coun
             *out++ = vertex;
         }
     }
-    quads.Draw(cursor, total / 4);
+    pipeline.quads.Draw(cursor, total / 4);
     cursor += total;
     // The ring sets citro3d state directly.
-    state.Invalidate();
+    pipeline.state.Invalidate();
 }
 }

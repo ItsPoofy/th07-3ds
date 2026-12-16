@@ -14,7 +14,9 @@ i32 ZunTimer::NextTick()
 
 void AnmVm::Initialize()
 {
-    memset(this, 0, (u8 *)&this->pos - (u8 *)this);
+    // Clear the script state, keeping position, script, sprite and interpolation targets.
+    memset(this, 0, offsetof(AnmVm, pos));
+    memset(&this->waitTimer, 0, offsetof(AnmVm, activeSpriteIdx) - offsetof(AnmVm, waitTimer));
     this->scale.x = 1.0f;
     this->scale.y = 1.0f;
     this->prevScale.x = 1.0f;
