@@ -18,14 +18,10 @@
 #include "SoundPlayer.hpp"
 #include "Stage.hpp"
 #include "Supervisor.hpp"
-#ifdef __3DS__
 #include "ctr/Display.hpp"
 #include "ctr/Records.hpp"
 #include "ctr/Renderer.hpp"
 ZunGraphics *CreateRenderer();
-#else
-#include "graphics/Gles.hpp"
-#endif
 #include "graphics/ZunGraphics.hpp"
 
 GameWindow g_GameWindow;
@@ -34,14 +30,6 @@ f64 g_LastFrameTime;
 u64 g_LastPerfCounter;
 f32 g_RenderAlpha = 1.0f;
 bool g_SuppressAnmAdvance;
-
-static GfxInit g_RenderingBackends[] = {
-#ifdef __3DS__
-    CreateRenderer,
-#else
-    GlesGraphics::Init,
-#endif
-};
 
 void GameWindow::Present()
 {
@@ -68,7 +56,6 @@ void GameWindow::Present()
     }
 }
 
-#ifdef __3DS__
 static bool FastReplay()
 {
     return g_Supervisor.curState == SUPERVISOR_STATE_GAMEMANAGER &&
@@ -76,26 +63,21 @@ static bool FastReplay()
            !g_GameManager.demo && g_GameManager.notInMenu && !g_GameManager.isInPauseMenu &&
            !g_GameManager.isInRetryMenu && !Ctr::FirstSceneFrame() && (hidKeysHeld() & KEY_R);
 }
-#endif
 
 RenderResult GameWindow::Render()
 {
     if (!this->isAppActive)
     {
-#ifndef __EMSCRIPTEN__
         SDL_WaitEventTimeout(nullptr, 1000);
-#endif
         return RENDER_RESULT_KEEP_RUNNING;
     }
 
     const f64 targetDt = 1.0 / 60.0;
-#ifdef __3DS__
     if (Ctr::FadePendingScene())
     {
         ResetAccumulator();
         return RENDER_RESULT_KEEP_RUNNING;
     }
-#endif
 
     u64 currentPerfCounter = SDL_GetPerformanceCounter();
     if (g_LastPerfCounter == 0)
@@ -116,20 +98,14 @@ RenderResult GameWindow::Render()
     }
 
     this->accumulator += elapsed;
-#ifdef __3DS__
     // A synchronized display frame always consumes its input. Keep extra
     // elapsed time for catch-up when rendering misses a refresh.
     this->accumulator = std::max(this->accumulator, targetDt);
-#endif
 
     i32 chainRes = CHAIN_CALLBACK_RESULT_CONTINUE;
     bool updated = false;
 
-#ifndef __3DS__
-    u64 timeToRender = SDL_GetTicksNS();
-#endif
 
-#ifdef __3DS__
     // Like TH06, run up to four replay ticks per clock step, capped at eight per presentation.
     unsigned repeats = 0;
     for (unsigned steps = 0; steps < 8; ++steps)
@@ -143,10 +119,6 @@ RenderResult GameWindow::Render()
             this->accumulator -= targetDt;
             repeats = FastReplay() ? 3 : 0;
         }
-#else
-    while (this->accumulator >= targetDt)
-    {
-#endif
         chainRes = g_Chain.RunCalcChain();
         g_SoundPlayer.ProcessQueues();
 
@@ -159,7 +131,6 @@ RenderResult GameWindow::Render()
             return RENDER_RESULT_EXIT_ERROR;
         }
 
-#ifdef __3DS__
         // Let the next update install the new stage or records panel.
         // No swap: both screens retain the last fully composed pair during I/O.
         if (Ctr::Records::WaitingForPanel() ||
@@ -174,22 +145,11 @@ RenderResult GameWindow::Render()
             ResetAccumulator();
             return RENDER_RESULT_KEEP_RUNNING;
         }
-#else
-        this->accumulator -= targetDt;
-#endif
         updated = true;
     }
 
-#ifdef TH_INTERP_FRAMERATE
-    g_RenderAlpha = std::clamp((f32)(this->accumulator / targetDt), 0.0f, 1.0f);
-    if (g_GameManager.isInPauseMenu || g_GameManager.isInRetryMenu)
-    {
-        g_RenderAlpha = 1.0f;
-    }
-#endif
 
     g_Supervisor.gfxDevice->BeginFrame();
-#ifdef __3DS__
     // Records are composed directly on both targets. Keep the previous title
     // scene intact for both directions of the transition.
     if (Ctr::Records::Active() && !Ctr::Records::Returning() &&
@@ -210,7 +170,6 @@ RenderResult GameWindow::Render()
     {
         ResetAccumulator();
     }
-#endif
     g_AnmManager->ResetVertexBuffer();
     g_Supervisor.fogEnabled = 255;
     g_Supervisor.DisableFog();
@@ -235,32 +194,18 @@ RenderResult GameWindow::Render()
         g_FrameCount++;
     }
 
-#ifndef __3DS__
-    // The 3DS renderer already synchronizes each presented frame to VBlank.
-    timeToRender = SDL_GetTicksNS() - timeToRender;
-
-    constexpr u64 nsPerFrame = 1000000000 / 60;
-    if (g_Supervisor.vsyncDisabled && timeToRender < nsPerFrame)
-    {
-        // should have gotten ACTUAL vsync then
-        SDL_DelayNS(nsPerFrame - timeToRender);
-    }
-#endif
 
     return RENDER_RESULT_KEEP_RUNNING;
 }
 
 ZunResult GameWindow::InitInterface()
 {
-    for (auto gfxInit : g_RenderingBackends)
+    g_Supervisor.gfxDevice = CreateRenderer();
+    if (g_Supervisor.gfxDevice)
     {
-        g_Supervisor.gfxDevice = gfxInit();
-        if (g_Supervisor.gfxDevice)
-        {
-            g_Supervisor.hasLockableBackbuffer = 1;
-            g_Supervisor.lockableBackBuffer = 1;
-            return ZUN_SUCCESS;
-        }
+        g_Supervisor.hasLockableBackbuffer = 1;
+        g_Supervisor.lockableBackBuffer = 1;
+        return ZUN_SUCCESS;
     }
 
     g_GameErrorContext.Fatal("Direct3D オブジェクトは何故か作成出来なかった\n");
@@ -269,73 +214,8 @@ ZunResult GameWindow::InitInterface()
 
 ZunResult GameWindow::CreateGameWindow()
 {
-#ifdef __3DS__
     g_GameWindow.isAppActive = 1;
     return ZUN_SUCCESS;
-#else
-    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
-    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
-
-    if (!SDL_Init(SDL_INIT_VIDEO))
-    {
-        g_GameErrorContext.Fatal("Direct3D オブジェクトは何故か作成出来なかった\n");
-        return ZUN_ERROR;
-    }
-
-    SDL_PropertiesID props = SDL_CreateProperties();
-    if (!props)
-    {
-        Supervisor::DebugPrint("SDL_CreateProperties failed: %s\n", SDL_GetError());
-        return ZUN_ERROR;
-    }
-
-    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING,
-                          "東方妖々夢　〜 Perfect Cherry Blossom. ver 1.00b");
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, true);
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
-#elif !defined(__EMSCRIPTEN__)
-    if (!g_Supervisor.cfg.windowed)
-    {
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, true);
-    }
-    else
-    {
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, GAME_WINDOW_WIDTH);
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, GAME_WINDOW_HEIGHT);
-    }
-#endif
-
-    g_GameWindow.isAppActive = 1;
-    g_LastPerfCounter = SDL_GetPerformanceCounter();
-
-#ifdef USING_GL
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-#else
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-#endif
-
-    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
-
-    g_GameWindow.window = SDL_CreateWindowWithProperties(props);
-    SDL_DestroyProperties(props);
-    if (!g_GameWindow.window)
-    {
-        Supervisor::DebugPrint("sdl window create failed: %s\n", SDL_GetError());
-        return ZUN_ERROR;
-    }
-
-    SDL_ShowWindow(g_GameWindow.window);
-    SDL_SyncWindow(g_GameWindow.window);
-
-    SDL_RaiseWindow(g_GameWindow.window);
-    return ZUN_SUCCESS;
-#endif
 }
 
 ZunResult GameWindow::InitRendering()

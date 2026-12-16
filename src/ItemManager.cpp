@@ -1,8 +1,6 @@
 #include <algorithm>
-#ifdef __3DS__
 #include "ctr/Menu.hpp"
 #include "ReplayManager.hpp"
-#endif
 #include "ItemManager.hpp"
 
 #include "AnmIdx.hpp"
@@ -138,9 +136,7 @@ void ItemManager::OnUpdate()
     i32 i;
 
     bool alwaysCollect = false;
-#ifdef __3DS__
     alwaysCollect = Ctr::EffectiveSettings().autoCollect;
-#endif
     ZunVec3 grabItemSize(g_Player.shooterData->itemCollectRadius,
                          g_Player.shooterData->itemCollectRadius, 16.0f);
     itemAcquired = FALSE;

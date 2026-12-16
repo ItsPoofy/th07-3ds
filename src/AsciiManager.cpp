@@ -1,8 +1,6 @@
-#ifdef __3DS__
 #include "ctr/Menu.hpp"
 #include "ctr/Renderer.hpp"
 #include "ctr/GameplayHud.hpp"
-#endif
 #include "AsciiManager.hpp"
 
 #include <algorithm>
@@ -126,9 +124,7 @@ u32 AsciiManager::OnDrawMenus(AsciiManager *arg)
 
 u32 AsciiManager::OnDrawPopups(AsciiManager *arg)
 {
-#ifdef __3DS__
     static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->BeginGameplayUi();
-#endif
     arg->DrawPopups();
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
@@ -494,13 +490,8 @@ static bool UsePauseScreenshot()
 
 i32 PauseMenu::OnUpdate()
 {
-#ifdef __3DS__
     const bool selectYes = WAS_PRESSED_RAW(TH_BUTTON_LEFT);
     const bool selectNo = WAS_PRESSED_RAW(TH_BUTTON_RIGHT);
-#else
-    constexpr bool selectYes = false;
-    constexpr bool selectNo = false;
-#endif
     i32 i;
 
     this->UpdatePrev();
@@ -868,12 +859,10 @@ void PauseMenu::OnDraw()
             menuBg.zWriteDisable = 1;
             g_AnmManager->DrawNoRotation(&menuBg);
         }
-#ifdef __3DS__
         // Top layouts share the original capture and tint. Citro2D places the
         // glyphs on their respective screens after the playfield is composed.
         if (Ctr::settings.mode != Ctr::Original)
             return;
-#endif
         for (i = 0; i < ARRAY_SIZE_SIGNED(this->menuSprites); i++)
         {
             if (this->menuSprites[i].visible)
@@ -1108,12 +1097,10 @@ void RetryMenu::OnDraw()
         {
             g_AnmManager->DrawNoRotation(&this->menuBackground);
         }
-#ifdef __3DS__
         // Top layouts share the original capture and tint. Citro2D places the
         // glyphs on their respective screens after the playfield is composed.
         if (Ctr::settings.mode != Ctr::Original)
             return;
-#endif
         if (this->curState == RETRY_MENU_STATE_SELECTING_CONTINUE ||
             this->curState == RETRY_MENU_STATE_SELECTING_RETURN)
         {
@@ -1210,12 +1197,8 @@ void AsciiManager::DrawPopups()
         }
     }
 
-#ifdef __3DS__
     const bool coveredByDialogue = Ctr::settings.mode == Ctr::TopOnly && Ctr::Hud::DialogueOpacity() > 0;
     if (this->cherryGauge.visible && !coveredByDialogue)
-#else
-    if (this->cherryGauge.visible)
-#endif
     {
         divisor = 100000;
         hasNonZeroDigit = false;

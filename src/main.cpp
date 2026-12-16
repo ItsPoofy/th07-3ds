@@ -1,8 +1,6 @@
 #include <SDL3/SDL.h>
 #include <cstdio>
-#ifdef __3DS__
 #include "ctr/Display.hpp"
-#endif
 
 #define SDL_MAIN_USE_CALLBACKS
 #include <SDL3/SDL_main.h>
@@ -39,10 +37,8 @@ void AnmManager::TakeScreenshotIfRequested()
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 {
-#ifdef __3DS__
     if (!Ctr::Initialize())
         return SDL_APP_FAILURE;
-#endif
     if (g_Supervisor.LoadConfig("th07.cfg") != ZUN_SUCCESS)
     {
         return SDL_APP_FAILURE;
@@ -87,10 +83,8 @@ start:
 
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
-#ifdef __3DS__
     if (!Ctr::Poll())
         return SDL_APP_SUCCESS;
-#endif
     renderRes = g_GameWindow.Render();
     if (renderRes != RENDER_RESULT_KEEP_RUNNING)
     {

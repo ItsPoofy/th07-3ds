@@ -3,9 +3,6 @@
 #include "GameErrorContext.hpp"
 #include "ZunResult.hpp"
 #include "inttypes.hpp"
-#ifndef __3DS__
-#include "miniaudio.h"
-#endif
 
 enum AudioOpcode
 {
@@ -83,24 +80,6 @@ struct SoundPlayerCommand
     char string[256];
 };
 
-#ifndef __3DS__
-struct ThBgmDataSource
-{
-    ma_data_source_base base;
-    ma_format format;
-    ma_uint32 channels;
-    ma_uint32 sampleRate;
-    ThBgmFormat *pFmt;
-    bool isMemory;
-
-    SDL_IOStream *file;
-    const u8 *pData;
-    u32 dataSize;
-    u32 currentOffset;
-    u32 segmentBytesRemaining;
-};
-
-#endif
 #define MAX_SOUND_COMMANDS 31
 
 struct SoundPlayer
@@ -122,7 +101,6 @@ struct SoundPlayer
     ZunResult StartBGM(const char *path);
     void StopBGM();
 
-#ifdef __3DS__
     void FadeOut(f32 duration);
     bool MusicPosition(float &seconds, float &duration);
     void SeekMusic(float fraction);
@@ -130,39 +108,6 @@ struct SoundPlayer
     i32 curBgmIdx = -1;
     ThBgmFormat *bgmFmtData = nullptr;
     char bgmArchivePath[512]{};
-#else
-    void FadeOut(f32 duration)
-    {
-        g_GameErrorContext.Log("%f\n", duration);
-        if (this->backgroundMusic)
-        {
-            ma_sound_set_fade_start_in_milliseconds(
-                this->backgroundMusic, -1, 0, duration * 1000.0f,
-                ma_engine_get_time_in_milliseconds(this->engine));
-        }
-    }
-
-    ma_engine *engine;
-    ma_device *device;
-    ma_audio_buffer *duplicateSfxData[128];
-    ma_audio_buffer *sfxData[128];
-    void *sfxPCMData[128];
-    ma_uint64 sfxFrameCount[128];
-    ma_sound *soundBuffers[128];
-    i32 unusedSoundVolRelated[128];
-    i32 soundQueue[5];
-    ThBgmFormat *bgmPreloadFmtData[16];
-    u8 *bgmPreloadData[16];
-    u8 *bgmPreloadDataCursor[16];
-    u32 bgmPreloadAllocSizes[16];
-    i32 curBgmIdx;
-    ThBgmFormat *bgmFmtData;
-    SoundPlayerCommand commandQueue[MAX_SOUND_COMMANDS + 1];
-    char bgmFileNames[16][256];
-    char bgmArchivePath[512];
-    ThBgmDataSource *bgmDataSource;
-    ma_sound *backgroundMusic;
-#endif
     i32 bgmSeekOffset;
 };
 

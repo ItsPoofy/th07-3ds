@@ -414,11 +414,6 @@ struct AnmManager
     AnmLoadedSprite *currentSprite;
     RenderVertexInfo vertexBufferContents[4];
     u32 spritesToDraw;
-#ifndef __3DS__
-    VertexTex1DiffuseXyzrhw spriteVertexBuffer[49152];
-    VertexTex1DiffuseXyzrhw *vertexBufferCurPtr;
-    VertexTex1DiffuseXyzrhw *vertexBufferStartPtr;
-#endif
     i32 screenshotTextureId;
     i32 screenshotSrcLeft;
     i32 screenshotSrcTop;

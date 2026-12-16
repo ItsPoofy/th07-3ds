@@ -1,11 +1,7 @@
-#ifdef __3DS__
 #include "ctr/AssetRoot.hpp"
-#endif
 #include "FileSystem.hpp"
-#ifdef __3DS__
 #include "ctr/AssetPack.hpp"
 #include "ctr/Menu.hpp"
-#endif
 
 #include <cstdio>
 
@@ -43,7 +39,6 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
         {
             filename++;
         }
-#ifdef __3DS__
         // Resolve player art at load time, retaining the base archive as fallback.
         if (!strncmp(filename, "player0", 7) && filename[7] >= '0' && filename[7] <= '2' &&
             !strcmp(filename + 8, ".anm"))
@@ -64,27 +59,6 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
         static Ctr::AssetPack pack(TH07_ASSET_ROOT "th07.pack");
         g_LastFileSize = 0;
         return pack.Read(filename, g_LastFileSize);
-#else
-        fsize = g_Pbg4Archive.GetEntrySize(filename);
-        g_LastFileSize = fsize;
-        if (fsize == 0)
-        {
-            g_GameErrorContext.Fatal("error : %s is not found in arcfile.\n", filename);
-            return NULL;
-        }
-        if (fsize != 0)
-        {
-            Supervisor::DebugPrint("%s Decode ... \n", filename);
-            buf = (u8 *)malloc(fsize);
-            if (!buf)
-            {
-                return NULL;
-            }
-
-            g_Pbg4Archive.ReadDecompressEntry(filename, buf);
-            return buf;
-        }
-#endif
     }
     Supervisor::DebugPrint("%s Load ... \n", filepath);
     file = SDL_IOFromFile(filepath, "rb");
@@ -153,23 +127,7 @@ i32 FileSystem::WriteDataToFile(const char *filename, const void *out, u32 bytes
 
 std::string FileSystem::GetBasePath(const char *filename)
 {
-#if defined(TH_EXTERNAL_ASSETS)
-    const char *path = nullptr;
-#if defined(__ANDROID__)
-    path = SDL_GetAndroidExternalStoragePath();
-#elif defined(__APPLE__) && TARGET_OS_IPHONE
-    path = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
-#endif
-    if (path)
-    {
-        return std::string(path) + '/' + filename;
-    }
-#endif
-#ifdef __3DS__
     const char *basePath = TH07_ASSET_ROOT;
-#else
-    const char *basePath = SDL_GetBasePath();
-#endif
     if (basePath)
     {
         return std::string(basePath) + filename;
@@ -179,18 +137,5 @@ std::string FileSystem::GetBasePath(const char *filename)
 
 std::string FileSystem::GetPrefPath(const char *filename)
 {
-#if defined(__EMSCRIPTEN__)
-    return std::string("/savesth07/") + filename;
-#elif defined(TH_EXTERNAL_ASSETS)
-    return GetBasePath(filename);
-#elif defined(__ANDROID__) || defined(__APPLE__)
-    static char *prefPath = SDL_GetPrefPath("TeamShanghaiAlice", "th07");
-    if (prefPath)
-    {
-        return std::string(prefPath) + filename;
-    }
     return std::string(filename);
-#else
-    return std::string(filename);
-#endif
 }

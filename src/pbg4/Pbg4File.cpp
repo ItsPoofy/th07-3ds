@@ -199,24 +199,14 @@ void *Pbg4File::ReadRemaining(u32 max)
 
 void Pbg4File::GetFullPath(char *out, const char *filename)
 {
-#if defined(__ANDROID__) || defined(__3DS__)
     snprintf(out, 1024, "%s", filename);
     return;
-#endif
 
-#ifdef _WIN32
-    if (strchr(filename, ':') != nullptr)
-    {
-        snprintf(out, 1024, "%s", filename);
-        return;
-    }
-#else
     if (filename[0] == '/')
     {
         snprintf(out, 1024, "%s", filename);
         return;
     }
-#endif
 
     const char *base = SDL_GetBasePath();
     if (base)

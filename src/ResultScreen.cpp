@@ -1,10 +1,8 @@
 #include "ResultScreen.hpp"
-#ifdef __3DS__
 #include "ctr/Records.hpp"
 #include "ctr/Renderer.hpp"
 #include "ctr/Menu.hpp"
 #include "ctr/Display.hpp"
-#endif
 
 #include <cstdio>
 #include <filesystem>
@@ -717,13 +715,11 @@ u32 ResultScreen::OnUpdate(ResultScreen *arg)
     AnmVm *vm;
     i32 vmIdx;
 
-#ifdef __3DS__
     if (Ctr::Records::Active())
         return Ctr::Records::Update() ? CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB
                                       : CHAIN_CALLBACK_RESULT_CONTINUE;
     if (arg->resultScreenState != RESULT_STATE_EXITING)
         arg->lastResultScreenState = arg->resultScreenState;
-#endif
     arg->UpdatePrev();
 
     switch (arg->resultScreenState)
@@ -1082,7 +1078,6 @@ u32 ResultScreen::OnUpdate(ResultScreen *arg)
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
-#ifdef __3DS__
 namespace
 {
 SwkbdCallbackResult ValidateName(void *, const char **message, const char *text, size_t length)
@@ -1128,7 +1123,6 @@ static bool InputName(char (&name)[9], const char *hint)
     name[8] = 0;
     return true;
 }
-#endif
 
 ZunResult ResultScreen::HandleResultKeyboard()
 {
@@ -1200,11 +1194,9 @@ ZunResult ResultScreen::HandleResultKeyboard()
     {
         return ZUN_SUCCESS;
     }
-#ifdef __3DS__
     g_SoundPlayer.PlaySoundByIdx(InputName(this->curScore.name, "Score name (8 characters)")
                                      ? SOUND_SELECT : SOUND_BACK, 0);
     goto LAB_004470e9;
-#endif
     if (WAS_PRESSED_RAW_AND_IS_EIGHTH(TH_BUTTON_UP))
     {
     WEIRD_ASS_LOOP_WITH_GOTO:
@@ -1542,7 +1534,6 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
         {
             return ZUN_SUCCESS;
         }
-#ifdef __3DS__
         if (!InputName(this->replayName, "Replay name (8 characters)"))
             goto LAB_004473e3;
         if (!SaveNamedReplay(*this))
@@ -1561,7 +1552,6 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
         }
         g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
         break;
-#endif
         if (WAS_PRESSED_RAW_AND_IS_EIGHTH(TH_BUTTON_UP))
         {
         WEIRD_ASS_LOOP_WITH_GOTO:
@@ -2160,10 +2150,8 @@ ZunResult ResultScreen::DrawFinalStats()
 
 u32 ResultScreen::OnDraw(ResultScreen *arg)
 {
-#ifdef __3DS__
     if (Ctr::Records::Active() || Ctr::Records::ShowingReplaySave())
         return CHAIN_CALLBACK_RESULT_CONTINUE;
-#endif
     char charBuf[16];
     f32 offsetY;
     f32 offsetX;
@@ -2185,10 +2173,8 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
     g_Supervisor.viewport.height = GAME_WINDOW_HEIGHT;
     g_Supervisor.gfxDevice->SetViewport(g_Supervisor.viewport);
     g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
-#ifdef __3DS__
     // PC animations park inactive text just outside the original 640-pixel viewport.
     static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->ClipResultForeground();
-#endif
     for (i = 0; i < ARRAY_SIZE_SIGNED(arg->vms); i++, vm++)
     {
         pos = vm->pos;
@@ -2232,16 +2218,6 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
                 }
                 AsciiManager::AddFormatText(&g_AsciiManager, &pos, "%2d", i + 1);
                 pos.x += 48.0f;
-#ifndef __3DS__
-                if (arg->resultScreenState == RESULT_STATE_ENTER_NAME &&
-                    node->data->base.isPlayerScore)
-                {
-                    memset(name, ' ', 8);
-                    name[8] = '\0';
-                    name[arg->cursor >= 8 ? 7 : arg->cursor] = '_';
-                    AsciiManager::AddFormatText(&g_AsciiManager, &pos, "%8s", name);
-                }
-#endif
                 if (node->data->stage <= 6)
                 {
                     AsciiManager::AddFormatText(
@@ -2366,63 +2342,6 @@ u32 ResultScreen::OnDraw(ResultScreen *arg)
             }
         }
     }
-#ifndef __3DS__
-    if (arg->resultScreenState == RESULT_STATE_ENTER_NAME ||
-        arg->resultScreenState == RESULT_STATE_REPLAY_SAVING)
-    {
-        pos = ZunVec3(160.0f, 356.0f, 0.0f);
-        for (i = 0; i < 6; i++)
-        {
-            for (j = 0; j < 16; j++)
-            {
-                offsetX = 0.0f;
-                offsetY = 0.0f;
-                if (arg->selectedChar == i * 16 + j)
-                {
-                    g_AsciiManager.color = 0xffffffc0;
-                    if (arg->frameTimer % 64 < 32)
-                    {
-                        offsetX = (f32)(arg->frameTimer % 32) * 0.8f / 32.0f + 1.2f;
-                    }
-                    else
-                    {
-                        offsetX = 2.0f - (f32)(arg->frameTimer % 32) * 0.8f / 32.0f;
-                    }
-                    g_AsciiManager.scale.x = offsetX;
-                    g_AsciiManager.scale.y = offsetX;
-                    offsetX = -(offsetX - 1.0f) * 8.0f;
-                    offsetY = offsetX;
-                }
-                else
-                {
-                    g_AsciiManager.color = 0xc0c0c0c0;
-                    g_AsciiManager.scale.x = 1.0f;
-                    g_AsciiManager.scale.y = 1.0f;
-                }
-                charPos = pos;
-                charPos.x += offsetX;
-                charPos.y += offsetY;
-                charBuf[0] = g_AlphabetList[i * 16 + j];
-                charBuf[1] = 0;
-                if (i == 5)
-                {
-                    if (j == 14)
-                    {
-                        charBuf[0] = (char)128;
-                    }
-                    else if (j == 15)
-                    {
-                        charBuf[0] = (char)0x81;
-                    }
-                }
-                g_AsciiManager.AddString(&charPos, charBuf);
-                pos.x += 20.0f;
-            }
-            pos.x -= (f32)(j * 20);
-            pos.y += 18.0f;
-        }
-    }
-#endif
     g_AsciiManager.scale.x = 1.0f;
     g_AsciiManager.scale.y = 1.0f;
     if (arg->resultScreenState >= RESULT_STATE_REPLAY_SAVE_PROMPT &&
@@ -2620,12 +2539,10 @@ ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
         SDL_strlcpy(arg->replayName, arg->lsnmHeader.name, sizeof(arg->replayName));
     }
     arg->CountCaptures();
-#ifdef __3DS__
     if (arg->resultScreenState == RESULT_STATE_INIT)
         Ctr::Records::Open(*arg);
     else if (arg->resultScreenState != RESULT_STATE_INIT_PARSE_ONLY)
         Ctr::Records::OpenPostGame(*arg);
-#endif
     arg->spellcardListPage = 6;
     arg->prevSpellcardListPage = 6;
     arg->listScrollAnimState = 0;
@@ -2641,10 +2558,8 @@ ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
 
 ZunResult ResultScreen::DeletedCallback(ResultScreen *arg)
 {
-#ifdef __3DS__
     if (arg->resultScreenState != RESULT_STATE_INIT_PARSE_ONLY)
         Ctr::Records::Close();
-#endif
     i32 i;
     i32 j;
 

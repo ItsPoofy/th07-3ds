@@ -1,13 +1,7 @@
-#ifdef __3DS__
 #include "ctr/Training.hpp"
-#endif
-#ifdef __3DS__
 #include "ctr/AssetRoot.hpp"
-#endif
 #include "Supervisor.hpp"
-#ifdef __3DS__
 #include "ctr/Menu.hpp"
-#endif
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gamepad.h>
@@ -166,14 +160,12 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
     {
         g_CurFrameRawInput |= Controller::GetInput();
     }
-#ifdef __3DS__
     if (Ctr::Training::running && arg->wantedState == SUPERVISOR_STATE_GAMEMANAGER &&
         arg->curState == SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME)
     {
         arg->curState = SUPERVISOR_STATE_GAMEMANAGER;
         Ctr::Training::Complete();
     }
-#endif
     if (arg->wantedState != arg->curState)
     {
         arg->prevState = arg->wantedState;
@@ -379,11 +371,7 @@ u32 Supervisor::OnDraw(Supervisor *arg)
 {
     (void)arg;
 
-#ifdef __3DS__
     DrawFpsCounter(Ctr::settings.fps);
-#else
-    DrawFpsCounter(1);
-#endif
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -394,39 +382,12 @@ ZunResult Supervisor::SetupInput()
         return ZUN_ERROR;
     }
 
-#ifndef __3DS__
-    if (SDL_Init(SDL_INIT_GAMEPAD))
-    {
-        i32 numGamepads;
-        SDL_JoystickID *gamepads = SDL_GetGamepads(&numGamepads);
-        if (gamepads)
-        {
-            if (numGamepads > 0)
-            {
-                g_Supervisor.controller = SDL_OpenGamepad(gamepads[0]);
-            }
-            SDL_free(gamepads);
-        }
-        if (g_Supervisor.controller)
-        {
-            g_GameErrorContext.Log("有効なパッドを発見しました\n");
-        }
-    }
-
-#endif
     return ZUN_SUCCESS;
 }
 
 ZunResult Supervisor::LoadGameData()
 {
     char verFile[128];
-#ifndef __3DS__
-    if (!g_Pbg4Archive.Load(FileSystem::GetBasePath("th07.dat").c_str()))
-    {
-        g_GameErrorContext.Fatal("error : データファイルが存在しません\n");
-        return ZUN_ERROR;
-    }
-#endif
     sprintf(verFile, "th07_%.4x%c.ver", 256, 98);
     g_Supervisor.versionData = (char *)FileSystem::OpenFile(verFile, 0);
     g_Supervisor.versionDataSize = g_LastFileSize;
@@ -440,18 +401,7 @@ ZunResult Supervisor::LoadGameData()
 
 i32 Supervisor::CheckVSync()
 {
-#ifdef __EMSCRIPTEN__
-    return 0;
-#endif
-
-    // the previous way of doing this does not work at all with the gles renderer, since swapbuffers
-    // would just return immediately. invariably this meant that every system (well, besides
-    // emscripten) would have software vsync on regardless of if the display was 60 hz. so instead
-    // we just query the refresh rate and go off of that.
-    //
-    // there's a delay of 3 seconds since thats about how long the previous way took to complete i
-    // think, and also to keep the logo displayed for a bit. you can skip it though
-
+    // Keep the startup logo visible for up to three seconds.
     u64 start = SDL_GetTicks();
     while (SDL_GetTicks() - start < 3000)
     {
@@ -477,24 +427,13 @@ i32 Supervisor::CheckVSync()
         }
 
         g_Supervisor.gfxDevice->BeginFrame();
-#ifndef __3DS__
-        g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
-#endif
         g_Supervisor.gfxDevice->EndFrame();
         g_Supervisor.gfxDevice->SwapBuffers();
-#ifndef __3DS__
-        SDL_Delay(16);
-#endif
     }
 
-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-    return 0;
-#endif
 
-#ifdef __3DS__
     g_Supervisor.vsyncDisabled = FALSE;
     return 0;
-#endif
     if (g_GameWindow.window)
     {
         int swapInterval = 0;
@@ -530,12 +469,8 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     {
         return ZUN_ERROR;
     }
-#ifdef __3DS__
     if (g_AnmManager->LoadSurface(0, TH07_ASSET_ROOT "splash.tex") != ZUN_SUCCESS)
         return ZUN_ERROR;
-#else
-    g_AnmManager->LoadSurface(0, "data/title/th07logo.jpg");
-#endif
     g_Supervisor.isInEnding = TRUE;
     if (!g_Supervisor.vsyncDisabled)
     {
@@ -547,9 +482,6 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
         while (i < 4)
         {
             g_Supervisor.gfxDevice->BeginFrame();
-#ifndef __3DS__
-            g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
-#endif
             g_Supervisor.gfxDevice->EndFrame();
             g_Supervisor.gfxDevice->SwapBuffers();
             i++;
@@ -900,12 +832,6 @@ i32 Supervisor::TakeSnapshot(const char *filename)
 
 ZunResult Supervisor::LoadConfig(const char *configFilename)
 {
-#ifndef __3DS__
-    i32 bgmData[4];
-    SDL_IOStream *bgm;
-    i32 bgm2Data[4];
-    SDL_IOStream *bgm2;
-#endif
     u32 *configFile;
 
     memset(&g_Supervisor.cfg, 0, sizeof(GameConfiguration));
@@ -920,27 +846,7 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
         g_Supervisor.cfg.version = 0x70002;
         g_Supervisor.cfg.padAxisX = 600;
         g_Supervisor.cfg.padAxisY = 600;
-#ifndef __3DS__
-        bgm2 = SDL_IOFromFile(FileSystem::GetBasePath("thbgm.dat").c_str(), "rb");
-        if (bgm2)
-        {
-            SDL_ReadIO(bgm2, bgm2Data, 16);
-            SDL_CloseIO(bgm2);
-            if (bgm2Data[0] != 0x5641575a || bgm2Data[1] != 1 || bgm2Data[2] != 0x700)
-            {
-                g_GameErrorContext.Fatal("BGM データのバージョンが違います\n");
-                return ZUN_ERROR;
-            }
-            g_Supervisor.cfg.musicMode = MUSIC_WAV;
-        }
-        else
-        {
-            g_Supervisor.cfg.musicMode = MUSIC_MIDI;
-            Supervisor::DebugPrint("wave データが無いので、midi にします\n");
-        }
-#else
         g_Supervisor.cfg.musicMode = MUSIC_WAV;
-#endif
         g_Supervisor.cfg.playSounds = 1;
         g_Supervisor.cfg.defaultDifficulty = (u8)DIFF_NORMAL;
         g_Supervisor.cfg.windowed = 0;
@@ -955,21 +861,7 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
         g_Supervisor.cfg = *(GameConfiguration *)configFile;
         free(configFile);
 
-#ifndef __3DS__
-        bgm = SDL_IOFromFile(FileSystem::GetBasePath("thbgm.dat").c_str(), "rb");
-        if (bgm)
-        {
-            SDL_ReadIO(bgm, bgmData, 16);
-            SDL_CloseIO(bgm);
-            if (bgmData[0] != 0x5641575a || bgmData[1] != 1 || bgmData[2] != 0x700)
-            {
-                g_GameErrorContext.Fatal("BGM データのバージョンが違います\n");
-                return ZUN_ERROR;
-            }
-        }
-#else
         g_Supervisor.cfg.musicMode = MUSIC_WAV;
-#endif
         if (!(g_Supervisor.cfg.lifeCount < 5 && g_Supervisor.cfg.bombCount < 4 &&
               g_Supervisor.cfg.colorMode16bit < 2 && g_Supervisor.cfg.musicMode < 3 &&
               g_Supervisor.cfg.defaultDifficulty < 6 && g_Supervisor.cfg.playSounds < 2 &&

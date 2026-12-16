@@ -96,10 +96,6 @@ class Renderer final : public ZunGraphics
         Exit();
     }
     void Exit() override;
-    RendererType GetType() override
-    {
-        return RENDERER_CITRO3D;
-    }
     void BeginFrame() override;
     void EndFrame() override;
     void SetFogRange(float n, float f) override

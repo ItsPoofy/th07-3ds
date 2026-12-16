@@ -6,8 +6,6 @@
 assets
 build
 thirdparty/*
-resources/custom.exe
-resources/th07.exe
 reccmp-user.yml
 reccmp-build.yml
 reccmp-gui.yml
@@ -15,9 +13,3 @@ __pycache__/
 compile_commands.json
 src/th07/i18n.hpp
 src/custom/i18n.hpp
-
-android/.gradle
-android/.idea
-android/local.properties
-android/app/.cxx
-android/app/src/main/res/mipmap-mdpi/ic_launcher.png

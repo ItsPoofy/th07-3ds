@@ -1,6 +1,4 @@
-#ifdef __3DS__
 #include "ctr/Training.hpp"
-#endif
 #include "EnemyManager.hpp"
 
 #include "AnmIdx.hpp"
@@ -348,10 +346,8 @@ void EnemyManager::RunEclTimeline(EclTimeline *timeline)
                 }
                 break;
             case 10:
-#ifdef __3DS__
                 if (Ctr::Training::running && !g_EnemyManager.bosses[timeline->timelineInstr->args.args[0].i])
                     break;
-#endif
                 g_EnemyManager.bosses[timeline->timelineInstr->args.args[0].i]->runInterrupt =
                     timeline->timelineInstr->args.args[1].i;
                 break;
@@ -1067,9 +1063,7 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
     {
         return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
     }
-#ifdef __3DS__
     Ctr::Training::Tick();
-#endif
     arg->timelineTime++;
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }

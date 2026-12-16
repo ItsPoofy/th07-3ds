@@ -1,5 +1,4 @@
 enable_language(C)
-set(CMAKE_CXX_STANDARD 20)
 set(N3DS ON)
 set(SDL_STATIC ON)
 set(SDL_SHARED OFF)
@@ -39,7 +38,6 @@ add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/SDL_image EXCLUDE_FROM_ALL)
 add_subdirectory(vendored/SDL_ttf EXCLUDE_FROM_ALL)
 set(TH07_PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../Local Files/th7-3ds" CACHE PATH "Local TH07 data")
-list(REMOVE_ITEM SOURCES src/graphics/Gles.cpp src/SoundPlayer.cpp)
 list(APPEND SOURCES src/ctr/Renderer.cpp src/ctr/Textures.cpp src/ctr/Display.cpp src/ctr/Menu.cpp src/ctr/Selection.cpp src/ctr/Training.cpp src/ctr/TrainingMenu.cpp src/ctr/PracticeArt.cpp src/ctr/FocusEffect.cpp src/ctr/GameplayHud.cpp src/ctr/BossBar.cpp src/ctr/Pause.cpp src/ctr/Audio.cpp
      src/ctr/SfxMixer.cpp src/ctr/SfxVoices.cpp src/ctr/MusicScreen.cpp src/ctr/Records.cpp)
 add_executable(th07 ${SOURCES})

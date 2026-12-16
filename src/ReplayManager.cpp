@@ -1,9 +1,7 @@
-#ifdef __3DS__
 #include "ctr/Menu.hpp"
 #include <memory>
 #include <sys/stat.h>
 #include <string>
-#endif
 #include "ReplayManager.hpp"
 
 #include "Chain.hpp"
@@ -23,7 +21,6 @@
 
 ReplayManager *g_ReplayManager;
 
-#ifdef __3DS__
 namespace
 {
 std::unique_ptr<ReplayFile, decltype(&ReplayManager::FreeReplay)> pendingReplay(nullptr, ReplayManager::FreeReplay);
@@ -55,11 +52,9 @@ bool ReplayManager::PreparePlayback()
     }
     return Ctr::SetReplaySettings(&options);
 }
-#endif
 
 u32 ReplayManager::OnUpdateRng(ReplayManager *arg)
 {
-#ifdef __3DS__
     // This recording callback runs before the stage and player. Keep playback
     // on its own input stream and record the resulting events after gameplay.
     if (g_GameManager.notInMenu)
@@ -67,7 +62,6 @@ u32 ReplayManager::OnUpdateRng(ReplayManager *arg)
         g_LastFrameGameInput = g_CurFrameGameInput;
         g_CurFrameGameInput = g_CurFrameRawInput;
     }
-#endif
     arg->replayEventFlags = 0;
     arg->rngSeed = g_Rng.seed;
     g_Rng.generationCount = 0;
@@ -89,10 +83,6 @@ u32 ReplayManager::OnUpdateRecord(ReplayManager *arg)
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     }
 
-#ifndef __3DS__
-    g_LastFrameGameInput = g_CurFrameGameInput;
-    g_CurFrameGameInput = g_CurFrameRawInput;
-#endif
     if (g_GameManager.defaultCfg->slowMode)
     {
         return CHAIN_CALLBACK_RESULT_CONTINUE;
@@ -261,15 +251,11 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     replayData = arg->data->stageReplayData[i];
     fpsData = arg->data->stageFpsData[i];
 
-#ifdef __3DS__
     // TH06's R, version, flags layout. Bit 2 is reserved for its retexture option.
     const auto &options = Ctr::settings;
     const int flags = (options.autoCollect ? 1 : 0) | (options.english ? 2 : 0) |
                       (options.newSprites ? 8 : 0);
     replayData->unused_28 = 'R' | (1 << 8) | (flags << 16);
-#else
-    replayData->unused_28 = 0;
-#endif
     replayData->grazeInTotal = g_GameManager.globals->grazeInTotal;
     replayData->bombsRemaining = g_GameManager.globals->bombsRemaining;
     replayData->livesRemaining = g_GameManager.globals->livesRemaining;
@@ -428,12 +414,7 @@ ZunResult ReplayManager::AddedCallbackPlayback(ReplayManager *arg)
     arg->frameId = 0;
     if (!arg->data)
     {
-#ifdef __3DS__
         arg->data = pendingReplay.release();
-#else
-        arg->data = (ReplayFile *)FileSystem::OpenFile(arg->replayFilename, !g_GameManager.demo);
-        arg->data = ValidateReplayData(arg->data, g_LastFileSize);
-#endif
         if (!arg->data)
         {
             return ZUN_ERROR;
@@ -511,10 +492,8 @@ ZunResult ReplayManager::AddedCallbackPlayback(ReplayManager *arg)
 
 ZunResult ReplayManager::DeletedCallback(ReplayManager *arg)
 {
-#ifdef __3DS__
     if (arg->action == REPLAY_MANAGER_ACTION_PLAY && !Ctr::SetReplaySettings(nullptr))
         g_Supervisor.curState = SUPERVISOR_STATE_EXIT_ERROR;
-#endif
     g_Chain.Cut(arg->drawChain);
     arg->drawChain = NULL;
     if (arg->calcChain2)
@@ -641,7 +620,6 @@ void ReplayManager::StopRecording()
 
 static bool WriteReplay(const char *filename, const ReplayHeader &header, const u8 *bytes, int size)
 {
-#ifdef __3DS__
     mkdir("replay", 0777);
     const std::string temporary = std::string(filename) + ".tmp";
     FILE *file = std::fopen(temporary.c_str(), "wb");
@@ -655,14 +633,6 @@ static bool WriteReplay(const char *filename, const ReplayHeader &header, const 
         return true;
     std::remove(temporary.c_str());
     return false;
-#else
-    SDL_IOStream *file = SDL_IOFromFile(filename, "wb");
-    if (!file)
-        return false;
-    const bool ok = SDL_WriteIO(file, &header, sizeof(header)) == sizeof(header) &&
-                    SDL_WriteIO(file, bytes, size) == size;
-    return SDL_CloseIO(file) && ok;
-#endif
 }
 
 bool ReplayManager::SaveReplay(const char *filename, char *replayName)

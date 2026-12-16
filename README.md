@@ -4,7 +4,9 @@
 
 A Nintendo 3DS port of **Touhou Youyoumu ~ Perfect Cherry Blossom** with additional quality-of-life features, based on [some100/th07](https://github.com/some100/th07).
 
-Designed for the **Nintendo 3DS and 2DS** family. You'll need the original Japanese PC game files.
+Compatible with both **Old and New Nintendo 3DS and 2DS**.
+
+You'll need the original PC game files.
 
 ## Features
 

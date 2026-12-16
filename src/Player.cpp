@@ -1,10 +1,6 @@
-#ifdef __3DS__
 #include "ctr/Training.hpp"
-#endif
 #include "Player.hpp"
-#ifdef __3DS__
 #include "ctr/FocusEffect.hpp"
-#endif
 
 #include "AnmIdx.hpp"
 #include "AnmManager.hpp"
@@ -1976,11 +1972,9 @@ i32 Player::UpdateDeath()
             g_AnmManager->SetAnmIdxAndExecuteScript(&this->playerSprite, ANM_SCRIPT_PLAYER_IDLE);
             if ((i32)g_GameManager.globals->livesRemaining <= 0)
             {
-#ifdef __3DS__
                 if (Ctr::Training::running)
                     Ctr::Training::Complete();
                 else
-#endif
                     g_GameManager.isInRetryMenu = 1;
             }
             else
@@ -2365,9 +2359,7 @@ WHY:
     arg->UpdateShots();
     arg->UpdateFireBulletTimer();
     arg->UpdateUI();
-#ifdef __3DS__
     Ctr::FocusEffect::Update();
-#endif
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -2443,9 +2435,7 @@ f32 Player::AngleToPlayer(ZunVec3 *pos)
 
 ZunResult Player::AddedCallback(Player *arg)
 {
-#ifdef __3DS__
     Ctr::FocusEffect::Reset();
-#endif
     PlayerBullet *bullet;
     i32 i;
 

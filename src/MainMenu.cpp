@@ -1,13 +1,9 @@
-#ifdef __3DS__
 #include "ctr/Training.hpp"
-#endif
 #include "MainMenu.hpp"
-#ifdef __3DS__
 #include "ctr/Records.hpp"
 #include "ctr/Menu.hpp"
 #include "ctr/Selection.hpp"
 #include "ctr/Display.hpp"
-#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -31,13 +27,8 @@
 #include "dxutil.hpp"
 
 namespace fs = std::filesystem;
-#ifdef __3DS__
 static constexpr int selectionFrames = Ctr::MenuFrames;
 static constexpr int returnDelay = 0; // The 3DS compositor handles the outgoing fade.
-#else
-static constexpr int selectionFrames = 30;
-static constexpr int returnDelay = 30;
-#endif
 
 const char *g_DemoReplayPaths[3] = {
     "data/demo/demorpy0.rpy",
@@ -108,22 +99,18 @@ u32 MainMenu::OnUpdate(MainMenu *arg)
     u32 result;
 
     arg->UpdatePrev();
-#ifdef __3DS__
     const bool wasTitle = Ctr::TitlePanel(*arg);
     const int previousStep = arg->menuSubState;
     if (Ctr::Records::UpdateTitlePanel(*arg) || Ctr::WaitForStart(*arg) || Ctr::Selection::Input(*arg))
     {
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     }
-#endif
 
-#ifdef __3DS__
     if (Ctr::Training::Input(*arg))
     {
         return Ctr::Training::running ? CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB
                                       : CHAIN_CALLBACK_RESULT_CONTINUE;
     }
-#endif
     switch (arg->menuState)
     {
     case MENU_STATE_PRE_INPUT:
@@ -133,12 +120,8 @@ u32 MainMenu::OnUpdate(MainMenu *arg)
         result = arg->OnUpdateSelectReplay();
         break;
     case MENU_STATE_OPTIONS:
-#ifdef __3DS__
         Ctr::UpdateOptions(*arg);
         result = CHAIN_CALLBACK_RESULT_CONTINUE;
-#else
-        result = arg->OnUpdateOptionsMenu();
-#endif
         break;
     case MENU_STATE_KEY_CONFIG:
         result = arg->OnUpdateKeyConfig();
@@ -161,7 +144,6 @@ u32 MainMenu::OnUpdate(MainMenu *arg)
     case MENU_STATE_SELECT_PRACTICE_STAGE:
         result = arg->OnUpdateSelectPracticeStage();
     }
-#ifdef __3DS__
     if (arg->menuState == MENU_STATE_SELECT_REPLAY)
     {
         if (Ctr::Records::Active())
@@ -177,7 +159,6 @@ u32 MainMenu::OnUpdate(MainMenu *arg)
     {
         Ctr::BeginMenuFade();
     }
-#endif
     g_AnmManager->ExecuteScripts(arg->vms, arg->vmCount);
     if (arg->curDescriptionVm)
     {
@@ -199,17 +180,6 @@ u32 MainMenu::OnUpdatePreInput()
         {
             g_Supervisor.PlayLoadedAudio(8);
         }
-#ifndef __3DS__
-        if ((this->prevMenuState == MENU_STATE_PRE_INPUT ||
-             this->prevMenuState == MENU_STATE_NORMAL_SELECT_DIFFICULTY ||
-             this->prevMenuState == MENU_STATE_SELECT_REPLAY ||
-             (this->prevMenuState == MENU_STATE_PRACTICE_SELECT_DIFFICULTY ||
-              this->prevMenuState == MENU_STATE_EXTRA_SELECT_DIFFICULTY)) &&
-            g_AnmManager->LoadSurface(0, "data/title/title00.jpg") != ZUN_SUCCESS)
-        {
-            return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
-        }
-#endif
         if (this->vmCount == 0)
         {
             this->vmCount = 164;
@@ -243,13 +213,11 @@ u32 MainMenu::OnUpdatePreInput()
         }
         if (this->isPracticeMode)
         {
-#ifdef __3DS__
             if (Ctr::Training::running)
             {
                 Ctr::Training::ReturnToSetup(*this);
                 return CHAIN_CALLBACK_RESULT_CONTINUE;
             }
-#endif
             this->prevMenuState = this->menuState;
             this->menuState = MENU_STATE_PRACTICE_SELECT_DIFFICULTY;
             this->inputDelayTimer = 0;
@@ -260,19 +228,8 @@ u32 MainMenu::OnUpdatePreInput()
             this->curDescriptionVm->SetInterrupt(2);
             return CHAIN_CALLBACK_RESULT_CONTINUE;
         }
-#ifndef __3DS__
-        for (i = 0; i < ARRAY_SIZE(g_MainMenuStrings); i++)
-        {
-            g_AnmManager->DrawStringFormat2(&this->descriptionVms[i], 0xfff0e0, 0x300000,
-                                            g_MainMenuStrings[i]);
-        }
-#endif
     case MENU_SUBSTATE_PREINPUT_INPUT: {
-#ifdef __3DS__
         i = MoveCursorVertical(MENU_CURSOR_PREINPUT_OPTIONS + 1);
-#else
-        i = MoveCursorVertical(ARRAY_SIZE_SIGNED(g_MainMenuStrings));
-#endif
         if (i != 0)
         {
             while (g_GameManager.HasReachedMaxClearsAnyShotType() == 0 && this->cursor == 1)
@@ -363,9 +320,7 @@ u32 MainMenu::OnUpdatePreInput()
                 this->curDescriptionVm->SetInterrupt(2);
                 return CHAIN_CALLBACK_RESULT_CONTINUE;
             case MENU_CURSOR_PREINPUT_PRACTICE_START:
-#ifdef __3DS__
                 Ctr::Training::OpenMode();
-#endif
                 g_GameManager.practice = 1;
                 this->cursor = g_Supervisor.cfg.defaultDifficulty;
                 if (this->cursor >= 4)
@@ -407,36 +362,14 @@ u32 MainMenu::OnUpdatePreInput()
                 g_AnmManager->SetInterruptActiveVms(this->vms, this->vmCount, 13);
                 this->curDescriptionVm->SetInterrupt(2);
                 return CHAIN_CALLBACK_RESULT_CONTINUE;
-#ifdef __3DS__
             case MENU_CURSOR_PREINPUT_MUSICROOM:
             case MENU_CURSOR_PREINPUT_RESULTS:
                 Ctr::Records::OpenTitlePanel(this->cursor == MENU_CURSOR_PREINPUT_MUSICROOM);
                 return CHAIN_CALLBACK_RESULT_CONTINUE;
-#else
-            case MENU_CURSOR_PREINPUT_MUSICROOM:
-                g_Supervisor.curState = SUPERVISOR_STATE_MUSICROOM;
-                this->curDescriptionVm->SetInterrupt(2);
-                return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
-            case MENU_CURSOR_PREINPUT_RESULTS:
-                g_Supervisor.curState = SUPERVISOR_STATE_RESULTSCREEN;
-                this->curDescriptionVm->SetInterrupt(2);
-                return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
-#endif
             case MENU_CURSOR_PREINPUT_OPTIONS:
-#ifdef __3DS__
                 Ctr::OpenOptions();
                 SetMenuState(MENU_STATE_OPTIONS);
                 this->cursor = 0;
-#else
-                this->menuSubState = MENU_SUBSTATE_PREINPUT_INIT;
-                this->cursor = 0;
-                this->stateTimer = 0;
-                this->inputDelayTimer = 0;
-                this->menuSubState = 3;
-                this->inputDelayTimer = 0;
-                OnUpdateOptionsMenu();
-                this->cursor = 0;
-#endif
                 break;
             case MENU_CURSOR_PREINPUT_EXIT:
                 this->menuSubState = MENU_SUBSTATE_PREINPUT_EXIT;
@@ -453,11 +386,7 @@ u32 MainMenu::OnUpdatePreInput()
         {
             g_AnmManager->SetActiveSprite(&this->vms[this->cursor + 1],
                                           this->vms[this->cursor + 1].baseSpriteIdx + 1);
-#ifdef __3DS__
             this->cursor = MENU_CURSOR_PREINPUT_OPTIONS;
-#else
-            this->cursor = 7;
-#endif
             g_AnmManager->SetActiveSprite(&this->vms[this->cursor + 1],
                                           (i32)this->vms[this->cursor + 1].baseSpriteIdx);
             g_SoundPlayer.PlaySoundByIdx(SOUND_BACK, 0);
@@ -1096,15 +1025,6 @@ u32 MainMenu::OnUpdateSelectDifficulty()
     case MENU_SUBSTATE_SELECT_INIT:
         if (this->stateTimer == 0)
         {
-#ifndef __3DS__
-            if (this->prevMenuState != MENU_STATE_NORMAL_SELECT_CHARACTER &&
-                this->prevMenuState != MENU_STATE_PRACTICE_SELECT_CHARACTER &&
-                this->prevMenuState != MENU_STATE_EXTRA_SELECT_CHARACTER &&
-                g_AnmManager->LoadSurface(0, "data/title/select00.jpg") != ZUN_SUCCESS)
-            {
-                return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
-            }
-#endif
             this->cursor = g_Supervisor.cfg.defaultDifficulty;
             if (this->menuState != MENU_STATE_EXTRA_SELECT_DIFFICULTY)
             {
@@ -1545,14 +1465,10 @@ u32 MainMenu::OnUpdateSelectCharacter()
             {
                 SetMenuState(MENU_STATE_EXTRA_SELECT_DIFFICULTY);
             }
-#ifdef __3DS__
             // The 3DS draws the new page before its first update initializes the cursor.
             this->cursor = g_Supervisor.cfg.defaultDifficulty;
             if (this->menuState == MENU_STATE_EXTRA_SELECT_DIFFICULTY)
                 this->cursor -= MENU_CURSOR_SELECTDIFFICULTY_EXTRA;
-#else
-            this->cursor = MENU_CURSOR_SELECTDIFFICULTY_EASY;
-#endif
             return CHAIN_CALLBACK_RESULT_CONTINUE;
         }
         break;
@@ -1909,7 +1825,6 @@ bool ReplayFileMatches(const std::string &name)
            name.compare(10, 4, ".rpy") == 0;
 }
 
-#ifdef __3DS__
 static void CacheReplayList(MainMenu &menu)
 {
     const fs::path directory = FileSystem::GetPrefPath("replay");
@@ -1949,21 +1864,12 @@ static void CacheReplayList(MainMenu &menu)
         ReplayManager::FreeReplay(file);
     }
 }
-#endif
 
 u32 MainMenu::OnUpdateSelectReplay()
 {
-#ifdef __3DS__
     if (this->stateTimer == 0 && this->menuSubState == MENU_SUBSTATE_SELECT_INIT)
         Ctr::Records::Open(*this);
     const int pageSize = Ctr::Records::Active() ? 11 : 15;
-#else
-    constexpr int pageSize = 15;
-#endif
-#ifndef __3DS__
-    ReplayFile *replayFile;
-    i32 replayIdx;
-#endif
     i32 i;
 
     switch (this->menuSubState)
@@ -1971,86 +1877,11 @@ u32 MainMenu::OnUpdateSelectReplay()
     case MENU_SUBSTATE_SELECT_INIT:
         if (this->stateTimer == 0)
         {
-#ifndef __3DS__
-            if (this->prevMenuState != MENU_STATE_SELECT_REPLAY &&
-                g_AnmManager->LoadSurface(0, "data/title/select00.jpg") != ZUN_SUCCESS)
-            {
-                return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
-            }
-#endif
             g_AnmManager->SetInterruptActiveVms(this->vms, this->vmCount, 14);
-#ifdef __3DS__
             this->cursor = this->chosenReplay;
-#else
-            this->cursor = 0;
-#endif
             this->menuSubState = MENU_SUBSTATE_SELECT_INIT;
             this->inputDelayTimer = 0;
             this->curDescriptionVm = NULL;
-#ifndef __3DS__
-            replayIdx = 0;
-            for (i = 0; i < 15; i++)
-            {
-                char filename[32];
-                snprintf(filename, sizeof(filename), "th7_%.2d.rpy", i + 1);
-                std::string replayPath = fs::path(FileSystem::GetPrefPath("replay")) / filename;
-                replayFile = (ReplayFile *)FileSystem::OpenFile(replayPath.c_str(), 1);
-                if (!replayFile)
-                {
-                    continue;
-                }
-
-                replayFile = ReplayManager::ValidateReplayData(replayFile, g_LastFileSize);
-                if (replayFile)
-                {
-                    this->replays[replayIdx] = *replayFile;
-                    SDL_strlcpy(this->replayFilenames[replayIdx], replayPath.c_str(),
-                                sizeof(this->replayFilenames[replayIdx]));
-                    sprintf(this->replayLabels[replayIdx], "No.%.2d", i + 1);
-                    replayIdx++;
-                    ReplayManager::FreeReplay(replayFile);
-                }
-            }
-
-            const fs::path replay = FileSystem::GetPrefPath("replay");
-            fs::create_directory(replay);
-
-            std::vector<fs::directory_entry> entries(fs::directory_iterator(replay),
-                                                     fs::directory_iterator{});
-            std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
-                return a.path().filename() < b.path().filename();
-            });
-            for (const auto &entry : entries)
-            {
-                const std::string filename = entry.path().filename().string();
-                if (!ReplayFileMatches(filename))
-                {
-                    continue;
-                }
-                if (replayIdx >= 45)
-                {
-                    break;
-                }
-                replayFile = (ReplayFile *)FileSystem::OpenFile(
-                    (FileSystem::GetPrefPath("replay") + "/" + filename).c_str(), 1);
-                if (!replayFile)
-                {
-                    continue;
-                }
-                replayFile = ReplayManager::ValidateReplayData(replayFile, g_LastFileSize);
-                if (replayFile)
-                {
-                    this->replays[replayIdx] = *replayFile;
-                    SDL_strlcpy(this->replayFilenames[replayIdx],
-                                (FileSystem::GetPrefPath("replay") + "/" + filename).c_str(),
-                                sizeof(this->replayFilenames[replayIdx]));
-                    sprintf(this->replayLabels[replayIdx], "User ");
-                    ReplayManager::FreeReplay(replayFile);
-                    replayIdx++;
-                }
-            }
-            this->replayFilesNum = replayIdx;
-#endif
             this->replayPage = 0;
         }
         if (this->stateTimer >= selectionFrames)
@@ -2084,12 +1915,6 @@ u32 MainMenu::OnUpdateSelectReplay()
             }
         }
         this->chosenReplay = this->cursor;
-#ifndef __3DS__
-        if (this->inputDelayTimer < 10)
-        {
-            break;
-        }
-#endif
 
         if (WAS_PRESSED_RAW(TH_BUTTON_SELECTMENU))
         {
@@ -2112,11 +1937,9 @@ u32 MainMenu::OnUpdateSelectReplay()
                 break;
             }
             this->cursor = 0;
-#ifdef __3DS__
             if (Ctr::Records::Active() && this->selectedStage >= 0 && this->selectedStage < 7 &&
                 this->currentReplay->head.stageReplayDataOffsets[this->selectedStage])
                 this->cursor = this->selectedStage;
-#endif
             while (!this->currentReplay->head.stageReplayDataOffsets[this->cursor])
             {
                 this->cursor++;
@@ -2131,14 +1954,8 @@ u32 MainMenu::OnUpdateSelectReplay()
         if (WAS_PRESSED_RAW(TH_BUTTON_RETURNMENU))
         {
             g_SoundPlayer.PlaySoundByIdx(SOUND_BACK, 0);
-#ifdef __3DS__
             Ctr::Records::StartReturn();
             return CHAIN_CALLBACK_RESULT_CONTINUE;
-#else
-            this->menuSubState = 4;
-            this->inputDelayTimer = 0;
-            g_AnmManager->SetInterruptActiveVms(this->vms, this->vmCount, 16);
-#endif
         }
         break;
     case 2:
@@ -2201,9 +2018,7 @@ u32 MainMenu::OnUpdateSelectReplay()
         if (WAS_PRESSED_RAW(TH_BUTTON_SELECTMENU))
         {
             g_GameManager.SetIsReplay(TRUE);
-#ifdef __3DS__
             Ctr::Records::RememberPlayback(this->replayFilenames[this->chosenReplay]);
-#endif
             SDL_strlcpy(g_GameManager.replayFilename, this->replayFilenames[this->chosenReplay],
                         sizeof(g_GameManager.replayFilename));
             g_GameManager.difficulty = this->currentReplay->data.difficulty;
@@ -2469,7 +2284,6 @@ u32 MainMenu::OnDraw(MainMenu *arg)
     i32 i;
 
     g_AnmManager->SetTexture(0);
-#ifdef __3DS__
     g_AnmManager->CopySurfaceToBackBuffer(Ctr::TitlePanel(*arg) ? 0 : 1, 0, 0, 0, 0);
     const bool selection = Ctr::Selection::Capture(*arg);
     if (Ctr::DrawMenu(*arg))
@@ -2488,9 +2302,6 @@ u32 MainMenu::OnDraw(MainMenu *arg)
     }
     if (selection || Ctr::Records::Active())
         return CHAIN_CALLBACK_RESULT_CONTINUE;
-#else
-    g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
-#endif
     switch (arg->menuState)
     {
     case MENU_STATE_SELECT_REPLAY:
@@ -2554,16 +2365,12 @@ ZunResult MainMenu::ActualAddedCallback()
     ResultScreen::ParseClrd(scoreDat, g_GameManager.clrd);
     ResultScreen::ParsePscr(scoreDat, &g_GameManager.pscr[0][0][0]);
     ResultScreen::ParseCatk(scoreDat, g_GameManager.catk);
-#ifdef __3DS__
     if (!Ctr::Selection::Load(scoreDat) || !Ctr::Records::Prepare(scoreDat))
     {
         ResultScreen::ReleaseScoreDat(scoreDat);
         return ZUN_ERROR;
     }
     CacheReplayList(*this);
-#else
-    ResultScreen::ReleaseScoreDat(scoreDat);
-#endif
     if (g_GameManager.plst.gameHours < 7)
     {
         g_GameManager.maxRetries = 3;
@@ -2628,14 +2435,12 @@ ZunResult MainMenu::ActualAddedCallback()
         g_AnmManager->ReleaseSurface(0);
     }
     g_GameManager.phantasmUnlocked = g_GameManager.HasUnlockedPhantasmAndMaxClears();
-#ifdef __3DS__
     Ctr::ResetTitle();
     if (g_AnmManager->LoadSurface(0, "data/title/title00.jpg") != ZUN_SUCCESS ||
         g_AnmManager->LoadSurface(1, "data/title/select00.jpg") != ZUN_SUCCESS)
     {
         return ZUN_ERROR;
     }
-#endif
     this->menuState = MENU_STATE_PRE_INPUT;
     InitializeTimingVars(&g_Supervisor);
     switch (g_Supervisor.prevState)
@@ -2662,36 +2467,22 @@ ZunResult MainMenu::ActualAddedCallback()
         this->isPracticeMode = 1;
     }
     g_GameManager.practice = 0;
-#ifndef __3DS__
-    if (g_Supervisor.prevState != SUPERVISOR_STATE_INIT)
-    {
-        GameManager::DrawLoadingSprite();
-    }
-#endif
     if (g_AnmManager->LoadAnms(ANM_FILE_TITLE, "data/title01.anm", ANM_OFFSET_TITLE) != ZUN_SUCCESS)
     {
         return ZUN_ERROR;
     }
 
-#ifdef __3DS__
     if (Ctr::settings.english && !Ctr::LoadTitleArt())
         return ZUN_ERROR;
-#endif
     if (!g_GameManager.demo)
     {
         if (g_Supervisor.prevState != SUPERVISOR_STATE_RESULTSCREEN)
         {
             g_Supervisor.LoadAudio(8, "bgm/th07_01.mid");
         }
-#ifdef __3DS__
         if (g_Supervisor.prevState == SUPERVISOR_STATE_INIT)
-#endif
         {
-#ifdef __3DS__
             Ctr::BeginTitleFade();
-#else
-            ScreenEffect::RegisterChain(SCREEN_EFFECT_FADE_OUT, 70, 0xffffff, 0, 0);
-#endif
         }
     }
     for (i = 0; i < ARRAY_SIZE_SIGNED(this->descriptionVms); i++)
@@ -2731,12 +2522,10 @@ ZunResult MainMenu::DeletedCallback(MainMenu *arg)
         g_AnmManager->ReleaseAnm(i);
     }
     g_AnmManager->ReleaseSurface(0);
-#ifdef __3DS__
     g_AnmManager->ReleaseSurface(1);
     Ctr::Records::Close();
     Ctr::CloseTitle();
     Ctr::Selection::Close();
-#endif
     g_Chain.Cut(arg->drawChain);
     arg->drawChain = NULL;
     arg->Release();
