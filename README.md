@@ -24,7 +24,11 @@ See [new features and settings](docs/features.md).
   <img src="docs/screenshots/stage-4.png" width="260" alt="Stage 4 on Normal difficulty with the bottom-screen HUD" />
 </p>
 
-Screenshots taken in Azahar at 3× internal resolution.
+<p align="center">
+  <img src="docs/screenshots/original-8x.png" width="260" alt="Stage 1 in Original mode with the 4:3 playfield and HUD" />
+</p>
+
+Screenshots taken in Azahar at 3× internal resolution for the first row and 8× for Original mode.
 
 ## Requirements
 
