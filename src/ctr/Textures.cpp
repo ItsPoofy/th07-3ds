@@ -215,7 +215,9 @@ void Renderer::ReadPixels(i32 x, i32 y, i32 w, i32 h, void *pixels)
     // Use the same rounded viewport origin as composition. At 240/448 scale,
     // rounding after adding the first pixel centre samples a row outside it.
     const int originX = std::lround(x * worldScale);
-    const int originY = std::lround(y * worldScale);
+    // Display crops the render target from its top row. Sample that same
+    // rectangle in top-to-bottom order for the capture texture and its tiles.
+    const int originY = scene.height - std::lround((480 - y - h) * worldScale) - std::lround(h * worldScale);
     for (int j = 0; j < h; ++j)
     {
         const int sy = originY + int((j + .5f) * worldScale);
@@ -225,10 +227,10 @@ void Renderer::ReadPixels(i32 x, i32 y, i32 w, i32 h, void *pixels)
             if (unsigned(x + i) < 640 && unsigned(y + j) < 480)
             {
                 const int sx = originX + int((i + .5f) * worldScale);
-                pixel = __builtin_bswap32(src[TexelOffset(sx, scene.height - 1 - sy, scene.width)]);
+                pixel = __builtin_bswap32(src[TexelOffset(sx, sy, scene.width)]);
                 if (gameplayUi)
                 {
-                    const u32 ui = src[TexelOffset(UiLeft + x + i, scene.height - 1 - y - j, scene.width)];
+                    const u32 ui = src[TexelOffset(UiLeft + x + i, scene.height - 480 + y + j, scene.width)];
                     const unsigned inverse = 255 - (ui & 255);
                     auto *channels = reinterpret_cast<u8 *>(&pixel);
                     for (unsigned c = 0; c < 3; ++c)
