@@ -193,8 +193,8 @@ struct AnmVm
     i32 GetVarValue(i32 arg);
     void Initialize();
 
-    // Script ticks, UpdatePrev and draws read these fields for every live VM
-    // each frame. Initialize clears this block.
+    // UpdatePrev and draws read these fields for every live VM each frame,
+    // so they share as few cache lines as possible. Initialize clears this block.
     union {
         u32 flags;
         struct
@@ -225,22 +225,22 @@ struct AnmVm
     ZunColor prevColor2;
     ZunVec3 rotation;
     ZunVec3 prevRotation;
-    ZunVec3 angleVel;
     Float2 scale;
     Float2 prevScale;
-    Float2 scaleGrowth;
     Float2 uvScrollPos;
     Float2 prevUvScrollPos;
-    Float2 uvScrollVel;
-    ZunTimer currentTimeInScript;
-    ZunTimer interpEndTimes[5]; /* pos = 0, color, alpha, rotate, scale
-                                            in that order */
     // Hot fields that Initialize keeps.
     ZunVec3 pos;
     ZunVec3 prevPos;
     AnmRawInstr *currentInstruction;
     AnmLoadedSprite *sprite;
-    // Initialize clears this block too.
+    // Script ticks read these. Initialize clears this block too.
+    ZunVec3 angleVel;
+    Float2 scaleGrowth;
+    Float2 uvScrollVel;
+    ZunTimer currentTimeInScript;
+    ZunTimer interpEndTimes[5]; /* pos = 0, color, alpha, rotate, scale
+                                            in that order */
     ZunTimer waitTimer;
     ZunTimer interpStartTimes[5];
     u8 easeModes[5];

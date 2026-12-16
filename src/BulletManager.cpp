@@ -853,7 +853,13 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         for (u32 bits = arg->occupied[word]; bits; bits &= bits - 1)
         {
             auto &active = arg->bullets[word * 32 + std::countr_zero(bits)];
-            active.sprites.UpdatePrev();
+            active.sprites.spriteBullet.UpdatePrev();
+            // Only the spawning and despawning states run or draw the effect
+            // sprites. One copy after they leave them keeps prev equal to current.
+            const bool effects = active.state != BULLET_NORMAL;
+            if (effects || active.effectSpritesMoved)
+                active.sprites.UpdateEffectPrev();
+            active.effectSpritesMoved = effects;
             active.prevPos = active.pos;
             active.prevAngle = active.angle;
         }

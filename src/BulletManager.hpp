@@ -52,6 +52,10 @@ struct BulletTypeSprites
     void UpdatePrev()
     {
         spriteBullet.UpdatePrev();
+        UpdateEffectPrev();
+    }
+    void UpdateEffectPrev()
+    {
         spriteSpawnEffectFast.UpdatePrev();
         spriteSpawnEffectNormal.UpdatePrev();
         spriteSpawnEffectSlow.UpdatePrev();
@@ -248,7 +252,9 @@ struct Bullet
     u16 outOfBoundsTime;
     u8 spawned;
     u8 grazed;
-    // pad 2
+    // Whether the spawn and despawn sprites changed since their last prev copy.
+    u8 effectSpritesMoved;
+    // pad 1
     Bullet *next;
     i32 state2;
     i32 soundIdx;

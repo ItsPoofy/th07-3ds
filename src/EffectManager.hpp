@@ -103,7 +103,7 @@ struct EffectManager
     Effect *layerPtrs[4];
     i32 frameCounter;
     // Effect slots that may be in use. Reset() clears it with the rest of the manager.
-    ActiveRange liveSlots;
+    SlotMask<MAX_EFFECTS + 1> liveSlots;
 };
 
 extern EffectManager g_EffectManager;

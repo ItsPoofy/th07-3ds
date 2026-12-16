@@ -16,7 +16,7 @@ void AnmVm::Initialize()
 {
     // Clear the script state, keeping position, script, sprite and interpolation targets.
     memset(this, 0, offsetof(AnmVm, pos));
-    memset(&this->waitTimer, 0, offsetof(AnmVm, activeSpriteIdx) - offsetof(AnmVm, waitTimer));
+    memset(&this->angleVel, 0, offsetof(AnmVm, activeSpriteIdx) - offsetof(AnmVm, angleVel));
     this->scale.x = 1.0f;
     this->scale.y = 1.0f;
     this->prevScale.x = 1.0f;

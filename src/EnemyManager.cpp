@@ -83,6 +83,7 @@ Enemy *EnemyManager::SpawnEnemy(i32 eclSubId, ZunVec3 *pos, i32 life, i32 itemDr
             continue;
         }
 
+        this->liveSlots.Include(i);
         *enemy = this->enemyTemplate;
         enemy->mirror = mirror;
         if (life >= 0)
@@ -125,6 +126,7 @@ Enemy *EnemyManager::SpawnEnemyEx(i32 eclSubId, ZunVec3 *pos, i32 life, i32 item
             continue;
         }
 
+        this->liveSlots.Include(i);
         *enemy = this->enemyTemplate;
         if (life >= 0)
         {
@@ -405,7 +407,8 @@ i32 Enemy::HandleLifeCallback()
             this->stackDepth = 0;
             this->bulletProps = g_EnemyManager.enemyTemplate.bulletProps;
             this->shootInterval = 0;
-            for (j = 0; j < MAX_ENEMIES; j++, enemy++)
+            const ActiveRange &live = g_EnemyManager.liveSlots;
+            for (j = live.first, enemy = g_EnemyManager.enemies + j; (unsigned)j < live.end; j++, enemy++)
             {
                 if (!enemy->active)
                 {
@@ -483,8 +486,8 @@ i32 Enemy::HandleTimerCallback()
             cherryPenalty -= (i32)cherryPenalty % 10;
             g_GameManager.cherry -= cherryPenalty;
         }
-        enemy = g_EnemyManager.enemies;
-        for (j = 0; j < MAX_ENEMIES; j++, enemy++)
+        const ActiveRange &live = g_EnemyManager.liveSlots;
+        for (j = live.first, enemy = g_EnemyManager.enemies + j; (unsigned)j < live.end; j++, enemy++)
         {
             if (!enemy->active)
             {
@@ -631,9 +634,9 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
         RunEclTimeline(&arg->timelines[i]);
     }
 
-    enemy = arg->enemies;
     arg->enemyCountReal = 0;
-    for (i = 0; i < MAX_ENEMIES; i++, enemy++)
+    // ECL may spawn enemies, so the end is reread to keep slot order.
+    for (i = arg->liveSlots.first, enemy = arg->enemies + i; (unsigned)i < arg->liveSlots.end; i++, enemy++)
     {
         if (!enemy->active)
         {
@@ -1058,6 +1061,7 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
             arg->enemyHead[enemy->zLayer] = enemy;
         }
     }
+    arg->liveSlots.Trim([&](unsigned slot) { return arg->enemies[slot].active; });
 
     if (arg->timelineTime.current % 200 == 0 && g_GameManager.CheckGameIntegrity())
     {
@@ -1459,10 +1463,9 @@ i32 EnemyManager::RemoveAllEnemies(i32 scoreMax, i32 scoreMin)
     i32 totalScore;
     i32 popupScore;
 
-    enemy = this->enemies;
     totalScore = scoreMin;
     popupScore = 2000;
-    for (i = 0; i < MAX_ENEMIES; i++, enemy++)
+    for (i = liveSlots.first, enemy = enemies + i; (unsigned)i < liveSlots.end; i++, enemy++)
     {
         if (!enemy->active)
         {

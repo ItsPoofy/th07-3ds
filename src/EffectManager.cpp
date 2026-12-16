@@ -649,10 +649,12 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
     arg->layer2.next = NULL;
     arg->layer3.next = NULL;
     // Callbacks may spawn effects, so the end is reread to keep slot order.
-    for (i = arg->liveSlots.first, effect = arg->effects + i; (unsigned)i < arg->liveSlots.end; i++, effect++)
+    for (i = arg->liveSlots.Next(0); (unsigned)i < std::size(arg->effects); i = arg->liveSlots.Next(i + 1))
     {
+        effect = arg->effects + i;
         if (!effect->inUseFlag)
         {
+            arg->liveSlots.Exclude(i);
             continue;
         }
 
@@ -665,12 +667,14 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
         if (effect->callback && effect->callback(effect) != 1)
         {
             effect->inUseFlag = 0;
+            arg->liveSlots.Exclude(i);
             continue;
         }
 
         if (g_AnmManager->ExecuteScript(&effect->vm))
         {
             effect->inUseFlag = 0;
+            arg->liveSlots.Exclude(i);
             continue;
         }
 
@@ -706,7 +710,6 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
             arg->layerPtrs[2] = effect;
         }
     }
-    arg->liveSlots.Trim([&](unsigned slot) { return arg->effects[slot].inUseFlag; });
     arg->frameCounter++;
     if (arg->frameCounter % 300 == 100 && g_GameManager.CheckGameIntegrity())
     {

@@ -365,6 +365,8 @@ struct EnemyManager
     const char *stgEnm2AnmFilename;
     Enemy enemyTemplate;
     Enemy enemies[MAX_ENEMIES + 1];
+    // Every active enemy lies inside this slot range.
+    ActiveRange liveSlots;
     Enemy *bosses[8];
     u16 randomItemSpawnIdx;
     u16 randomItemTableIdx;
