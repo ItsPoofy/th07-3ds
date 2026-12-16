@@ -33,8 +33,6 @@ Page page;
 int difficulty = 1, player = 0, shot = 0, action = 0, row = 0;
 int card = 0, filter = 6, column = 6;
 int tapX, tapY = -1, shoulder;
-constexpr int EntranceFrames = 26;
-constexpr int BackdropFrames = 15;
 constexpr int ExitFrames = 11;
 int frame, direction;
 bool waitingForPanel, fromTitle;
@@ -66,7 +64,7 @@ float offset, vertical, opacity;
 
 void entrance(int delay, float x, float y)
 {
-    const float t = std::clamp(float(frame - delay) / (EntranceFrames - delay), 0.f, 1.f);
+    const float t = std::clamp(float(frame - delay) / (PanelEntranceFrames - delay), 0.f, 1.f);
     const float remaining = (1 - t) * (1 - t) * (1 - t);
     offset = x * remaining;
     vertical = y * remaining;
@@ -515,7 +513,7 @@ bool WaitingForPanel()
 }
 bool ShowingTitle()
 {
-    return Active() && fromTitle && !transitioning && frame < BackdropFrames;
+    return Active() && fromTitle && !transitioning && frame < PanelBackdropFrames;
 }
 bool IsReplay()
 {
@@ -731,12 +729,12 @@ void StartReturn()
 {
     if (transitioning)
     {
-        frame = EntranceFrames;
+        frame = PanelEntranceFrames;
     }
     transitioning = false;
     fromTitle = true;
     returning = true;
-    frame = std::min(frame, EntranceFrames);
+    frame = std::min(frame, PanelEntranceFrames);
 }
 void OpenTitlePanel(bool music)
 {
@@ -765,7 +763,7 @@ bool UpdateTitlePanel(MainMenu &menu)
             g_AnmManager->SetInterruptActiveVms(menu.vms, menu.vmCount, 2);
             g_AnmManager->ExecuteScripts(menu.vms, menu.vmCount);
         }
-        frame = std::max(0, frame - 2);
+        frame = std::max(0, frame - PanelReturnStep);
         if (!frame)
         {
             if (musicActive)
@@ -780,7 +778,7 @@ bool UpdateTitlePanel(MainMenu &menu)
     if (musicActive)
     {
         ++musicFrame;
-        frame = std::min(EntranceFrames, frame + 1);
+        frame = std::min(PanelEntranceFrames, frame + 1);
         if (WAS_PRESSED_RAW(TH_BUTTON_RETURNMENU))
         {
             g_SoundPlayer.PlaySoundByIdx(SOUND_BACK, 0);
@@ -864,9 +862,9 @@ static void drawScreen(bool top)
 {
     const bool replay = page == Replay;
     const bool opening = !transitioning;
-    const float t = ShowingTitle() ? float(frame) / BackdropFrames : 1.f;
+    const float backdropOpacity = ShowingTitle() ? PanelBackdropOpacity(frame) : 1.f;
     const char *key = replay ? (top ? "replay" : "replayLower") : (top ? "result" : "resultLower");
-    background(key, top, t * t * (3 - 2 * t));
+    background(key, top, backdropOpacity);
     if (musicActive)
     {
         const float alpha = std::min(1.f, frame / 15.f);
@@ -952,7 +950,7 @@ void DrawBottom()
 }
 bool Update()
 {
-    frame = std::min(EntranceFrames, frame + 1);
+    frame = std::min(PanelEntranceFrames, frame + 1);
     int dx = int(WAS_PRESSED_RAW_AND_IS_EIGHTH(TH_BUTTON_RIGHT)) -
              int(WAS_PRESSED_RAW_AND_IS_EIGHTH(TH_BUTTON_LEFT));
     int dy = int(WAS_PRESSED_RAW_AND_IS_EIGHTH(TH_BUTTON_DOWN)) -
@@ -1095,7 +1093,7 @@ u16 ReplayInput(u32 down)
     {
         previous = currentView();
     }
-    frame = std::min(transitioning ? MenuFrames : EntranceFrames, frame + 1);
+    frame = std::min(transitioning ? MenuFrames : PanelEntranceFrames, frame + 1);
     int x = tapX, y = tapY;
     if (frame < MenuFrames && transitioning)
     {

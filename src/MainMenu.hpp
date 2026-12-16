@@ -35,6 +35,7 @@ enum MenuSubStateSelect
 {
     MENU_SUBSTATE_SELECT_INIT,
     MENU_SUBSTATE_SELECT_INPUT,
+    MENU_SUBSTATE_SELECT_RETURN_TITLE = 3,
 };
 
 enum MenuCursorPreInput

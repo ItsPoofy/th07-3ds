@@ -662,7 +662,7 @@ bool Input(MainMenu &menu)
         {
             screen = Off;
             custom = false;
-            menu.menuSubState = 3;
+            menu.menuSubState = MENU_SUBSTATE_SELECT_RETURN_TITLE;
             menu.inputDelayTimer = 0;
             g_AnmManager->SetInterruptActiveVms(menu.vms, menu.vmCount, 6);
             // Let the normal difficulty exit run in this update.

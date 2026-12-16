@@ -50,7 +50,7 @@ constexpr int fadeFrames = MenuFrames / 2;
 int fadeOutRemaining = 0;
 int fadeInRemaining = 0;
 
-void Draw(C3D_Tex &tex, int x, int y, int w, int h, float left, float topY, float scale)
+void Draw(C3D_Tex &tex, int x, int y, int w, int h, float left, float topY, float scale, const C2D_ImageTint *tint = nullptr)
 {
     Tex3DS_SubTexture crop{u16(w),
                            u16(h),
@@ -58,7 +58,7 @@ void Draw(C3D_Tex &tex, int x, int y, int w, int h, float left, float topY, floa
                            1.f - float(y) / tex.height,
                            float(x + w) / tex.width,
                            1.f - float(y + h) / tex.height};
-    C2D_DrawImageAt({&tex, &crop}, left, topY, 0, nullptr, scale, scale);
+    C2D_DrawImageAt({&tex, &crop}, left, topY, 0, tint, scale, scale);
 }
 } // namespace
 
@@ -485,6 +485,18 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
         Draw(scene, 0, margin, 640, 480, 0, 0, .5f);
         Blend(true);
         Selection::DrawBottom(renderer);
+        if (const float opacity = Selection::TitleOpacity(); opacity > 0)
+        {
+            C2D_ImageTint tint;
+            C2D_AlphaImageTint(&tint, opacity);
+            C2D_DrawImageAt(HudImage("title-backdrop"), 0, 0, 0, &tint);
+            if (auto *title = renderer.PortraitTexture(g_AnmManager->surfaceTextures[0]))
+            {
+                C2D_Flush();
+                C2D_SceneBegin(top);
+                Draw(*title, 0, 0, 800, 480, 0, 0, .5f, &tint);
+            }
+        }
         return;
     }
     // Startup clears precede the logo. Keep the lower target black until both screens are ready.

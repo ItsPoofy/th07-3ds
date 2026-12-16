@@ -101,6 +101,7 @@ u32 MainMenu::OnUpdate(MainMenu *arg)
     arg->UpdatePrev();
     const bool wasTitle = Ctr::TitlePanel(*arg);
     const int previousStep = arg->menuSubState;
+    const bool returningFromSelection = Ctr::Selection::ReturningToTitle(*arg);
     if (Ctr::Records::UpdateTitlePanel(*arg) || Ctr::WaitForStart(*arg) || Ctr::Selection::Input(*arg))
     {
         return CHAIN_CALLBACK_RESULT_CONTINUE;
@@ -155,7 +156,7 @@ u32 MainMenu::OnUpdate(MainMenu *arg)
     {
         Ctr::Records::LeaveTitle();
     }
-    else if (wasTitle != Ctr::TitlePanel(*arg))
+    else if (!returningFromSelection && wasTitle != Ctr::TitlePanel(*arg))
     {
         Ctr::BeginMenuFade();
     }
@@ -1153,13 +1154,13 @@ u32 MainMenu::OnUpdateSelectDifficulty()
             }
             g_SoundPlayer.PlaySoundByIdx(SOUND_BACK, 0);
             g_SoundPlayer.ProcessQueues();
-            this->menuSubState = 3;
+            this->menuSubState = MENU_SUBSTATE_SELECT_RETURN_TITLE;
             this->inputDelayTimer = 0;
             g_AnmManager->SetInterruptActiveVms(this->vms, this->vmCount, 6);
         }
         break;
-    case 3:
-        if (this->inputDelayTimer >= returnDelay)
+    case MENU_SUBSTATE_SELECT_RETURN_TITLE:
+        if (this->inputDelayTimer * Ctr::PanelReturnStep >= Ctr::PanelEntranceFrames)
         {
             oldMenuState = this->menuState;
             SetMenuState(MENU_STATE_PRE_INPUT);

@@ -70,6 +70,7 @@ bool extra, prompt, yes;
 int selectedMode, priorLevel, levelFrame = MenuFrames;
 constexpr int TurnFrames = 8;
 int promptFrame;
+float titleOpacity;
 
 float Ease(int tick, int duration)
 {
@@ -276,6 +277,7 @@ void Close()
         atlas = {};
     }
     page = previous = None;
+    titleOpacity = 0;
     touched = -1;
     prompt = false;
 }
@@ -285,8 +287,25 @@ bool Active()
     return page != None;
 }
 
+bool ReturningToTitle(const MainMenu &menu)
+{
+    return PageFor(menu.menuState) == Difficulty && menu.menuSubState == MENU_SUBSTATE_SELECT_RETURN_TITLE;
+}
+
+float TitleOpacity()
+{
+    return titleOpacity;
+}
+
 bool Capture(MainMenu &menu)
 {
+    // Keep the outgoing page intact even after Training has closed its mode picker.
+    if (ReturningToTitle(menu))
+    {
+        titleOpacity = 1 - PanelBackdropOpacity(PanelEntranceFrames - menu.inputDelayTimer * PanelReturnStep);
+        return true;
+    }
+    titleOpacity = 0;
     const auto next = Training::Choosing() ? Mode : PageFor(menu.menuState);
     if (next == Mode)
     {
