@@ -182,9 +182,13 @@ struct GuiImpl
         stageTransitionSnapshotVm.UpdatePrev();
         captureBonusVm.UpdatePrev();
         spellcardBonusIndicator.UpdatePrev();
-        for (i32 i = 0; i < 168; i++)
+        // The quads only change while a transition runs. One copy after the
+        // last change leaves prev equal to current until the next one.
+        if (transitionQuadsMoved)
         {
-            transitionQuads[i].UpdatePrev();
+            for (auto &quad : transitionQuads)
+                quad.UpdatePrev();
+            transitionQuadsMoved = false;
         }
         msg.UpdatePrev();
     }
@@ -210,6 +214,7 @@ struct GuiImpl
     AnmVm spellcardBonusIndicator;
     AnmVm transitionQuads[TRANSITION_QUAD_ROWS * TRANSITION_QUAD_COLS];
     i32 activeTransitionQuads;
+    bool transitionQuadsMoved = true;
     GuiMsgVm msg;
     // pad 3
     i32 finishedStage;

@@ -553,6 +553,7 @@ ZunResult Gui::ActualAddedCallback()
             }
         }
         this->impl->activeTransitionQuads = ARRAY_SIZE_SIGNED(this->impl->transitionQuads);
+        this->impl->transitionQuadsMoved = true;
     }
     switch (g_GameManager.currentStage)
     {
@@ -1379,6 +1380,7 @@ void Gui::UpdateGui()
             }
         }
         this->impl->activeTransitionQuads = activeTransitionQuads;
+        this->impl->transitionQuadsMoved = true;
     }
     const auto tickNotice = [](GuiFormattedText &notice, int duration) {
         if (notice.displayArg != GUI_DISPLAY_HIDDEN && ++notice.timer >= duration)
