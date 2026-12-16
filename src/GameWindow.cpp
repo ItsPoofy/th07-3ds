@@ -131,11 +131,8 @@ RenderResult GameWindow::Render()
             return RENDER_RESULT_EXIT_ERROR;
         }
 
-        // Let the next update install the new stage or records panel.
-        // No swap: both screens retain the last fully composed pair during I/O.
-        if (Ctr::Records::WaitingForPanel() ||
-            g_Supervisor.curState == SUPERVISOR_STATE_NEXT_STAGE ||
-            g_Supervisor.curState == SUPERVISOR_STATE_NEXT_STAGE_USELESS)
+        // The records panel animates over the retained title scene.
+        if (Ctr::Records::WaitingForPanel())
         {
             ResetAccumulator();
             return RENDER_RESULT_KEEP_RUNNING;

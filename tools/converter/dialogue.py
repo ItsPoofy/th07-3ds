@@ -15,7 +15,8 @@ def build(archive, dest, english=False):
     for stage in range(1, 9):
         data = archive.read(f"msg{stage}.dat")
         offset = struct.unpack_from("<I", data, 4)[0]
-        with (dest / f"msg{stage}.bin").open("wb") as output:
+        filename = f"msg{stage}-252.bin" if english else f"msg{stage}.bin"
+        with (dest / filename).open("wb") as output:
             while offset < len(data):
                 _, opcode, size = struct.unpack_from("<HBB", data, offset)
                 if opcode in (3, 8):

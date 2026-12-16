@@ -1,4 +1,5 @@
 #include "AssetRoot.hpp"
+#include "AnmManager.hpp"
 #include "GameplayHud.hpp"
 #include "Renderer.hpp"
 #include "PackedSprite.hpp"
@@ -24,7 +25,7 @@ Vertex vertices[4 * (Segments * 4 + 4)];
 unsigned count;
 u32 tint;
 const Enemy *actor = nullptr;
-Float2 centers[3]{};
+Renderer::Ring rings[3]{};
 unsigned centerCount = 0;
 bool sharedHealth = false;
 float opacity = 0, health = 0, marker = -1;
@@ -131,7 +132,7 @@ void UpdateBar()
                        next->hasNoCollision && g_EnemyManager.bosses[1];
         if (!sharedHealth)
         {
-            centers[0] = {32 + next->pos.x, 16 + next->pos.y};
+            rings[0] = {{32 + next->pos.x, 16 + next->pos.y}, 255};
             centerCount = 1;
         }
         const float target = std::clamp(float(next->life) / next->maxLife, 0.f, 1.f);
@@ -169,11 +170,15 @@ void DrawBossBar(Renderer &renderer)
         for (int slot = 1; slot <= 3; ++slot)
         {
             const Enemy *sister = g_EnemyManager.bosses[slot];
-            if (!sister || !sister->active || sister->hasNoCollision || !sister->isHittable ||
-                !sister->primaryVm.visible || sister->invisibleOnBomb || (sister->trailFlags & 16))
+            if (!sister || !sister->active || sister->invisibleOnBomb || (sister->trailFlags & 16))
                 continue;
-            const auto &pos = sister->primaryVm.pos;
-            centers[centerCount++] = {pos.x, pos.y};
+            const auto &vm = sister->primaryVm;
+            if (!vm.visible || !vm.color.bytes.a)
+                continue;
+            const auto previous = vm.prevUseColor2 ? vm.prevColor2 : vm.prevColor;
+            const auto current = vm.useColor2 ? vm.color2 : vm.color;
+            const auto alpha = ZunColor::Lerp(previous, current, g_RenderAlpha).bytes.a;
+            rings[centerCount++] = {{vm.pos.x, vm.pos.y}, alpha};
         }
     }
     if (!centerCount)
@@ -197,21 +202,24 @@ void DrawBossBar(Renderer &renderer)
         Arc(56, 4, health, .5f, 7.5f);
         PhaseMarker();
     }
-    renderer.DrawRings(artwork.texture, vertices, count, centers, centerCount);
+    renderer.DrawRings(artwork.texture, vertices, count, rings, centerCount);
 }
 }
 
 namespace Ctr
 {
 void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned count,
-                         const Float2 *centers, unsigned ringCount)
+                         const Ring *rings, unsigned ringCount)
 {
     const unsigned total = count * ringCount;
     if (cursor + total > Capacity)
     {
         return;
     }
-    // Last scene draw before Citro2D takes over. Use the full PC projection but clip the ring.
+    if (!open || !gameplayUi)
+        return;
+    g_AnmManager->Flush();
+    // Use the full PC projection but clip the ring to the playfield.
     const auto saved = viewport;
     SetViewport({0, 0, 640, 480, 0, 1});
     Apply(true, false);
@@ -231,12 +239,14 @@ void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned coun
     Vertex *out = arena + cursor;
     for (unsigned ring = 0; ring < ringCount; ++ring)
     {
-        const auto center = centers[ring];
+        const auto center = rings[ring].center;
         for (unsigned i = 0; i < count; ++i)
         {
             Vertex vertex = vertices[i];
             vertex.position.x += center.x;
             vertex.position.y += center.y;
+            if (rings[ring].alpha != 255)
+                vertex.diffuse.bytes.a = ZunColor::Multiply(vertex.diffuse.bytes.a, rings[ring].alpha);
             *out++ = vertex;
         }
     }
@@ -244,5 +254,7 @@ void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned coun
     cursor += total;
     // The ring sets citro3d state directly.
     pipeline.state.Invalidate();
+    dirty = uvDirty = true;
+    textureValid = false;
 }
 }

@@ -131,10 +131,6 @@ void Renderer::SwapBuffers()
     {
         return;
     }
-    if (g_Supervisor.curState == g_Supervisor.wantedState)
-    {
-        Hud::DrawBossBar(*this);
-    }
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
     C3D_DepthMap(true, -1, 0);

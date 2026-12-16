@@ -12,6 +12,10 @@ from convert_3ds import write_pack, rgba8, tiled
 from converter import dialogue, music_room
 
 
+# A 252px strip at 1.4x fills the top-screen dialogue area, including the outline.
+DIALOGUE_WIDTH = 252 * 2 - 8
+
+
 def wrap_dialogue(lines, font):
     # Preserve authored breaks where possible. Minimize row count first, then
     # balance the widths so the final row is not a single trailing word.
@@ -25,10 +29,10 @@ def wrap_dialogue(lines, font):
             width = 0
             for start in reversed(range(end)):
                 width += widths[start]
-                if width > 632:
+                if width > DIALOGUE_WIDTH:
                     break
                 count, cost, rows = best[start]
-                choices.append((count + 1, cost + (632 - width) ** 2,
+                choices.append((count + 1, cost + (DIALOGUE_WIDTH - width) ** 2,
                                 rows + [" ".join(words[start:end])]))
                 width += space
             if not choices:
@@ -36,7 +40,7 @@ def wrap_dialogue(lines, font):
             best.append(min(choices))
         return best[-1][2] or [""]
 
-    rows = [row for line in lines for row in (wrap(line) if font.getlength(line) > 632 else [line])]
+    rows = [row for line in lines for row in (wrap(line) if font.getlength(line) > DIALOGUE_WIDTH else [line])]
     if len(rows) > 3:
         rows = wrap(" ".join(lines))
     if len(rows) > 3:

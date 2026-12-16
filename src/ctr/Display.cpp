@@ -1,3 +1,4 @@
+#include <bunbunmaru.hpp>
 #include "Records.hpp"
 #include "MusicScreen.hpp"
 #include "AssetRoot.hpp"
@@ -70,7 +71,7 @@ void Log(const char *message)
         fclose(file);
     }
 }
-bool Initialize()
+bool Initialize(const char *launchPath)
 {
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/th07", 0777);
@@ -78,6 +79,15 @@ bool Initialize()
     {
         return false;
     }
+    const Bunbunmaru::MenuRenderer menu{
+        [](float x, float y, bool selected, unsigned opacity) {
+            Label("Check for Updates", x, y, selected, false, 0, opacity);
+        },
+        [](const char *, float slide, unsigned opacity) {
+            Label("version", 310 + slide, 217, false, false, 2, opacity);
+        }};
+    if (!Bunbunmaru::Initialize(launchPath, menu))
+        return false;
     mkdir("replay", 0777);
     Log("TH07 SDL3 startup");
     // SDL mounts the embedded RomFS before calling main on 3DS.
@@ -111,7 +121,7 @@ bool Initialize()
 }
 bool Poll()
 {
-    if (!aptMainLoop())
+    if (Bunbunmaru::ExitRequested() || !aptMainLoop())
     {
         return false;
     }
@@ -248,6 +258,7 @@ void ShutdownDisplay()
     {
         return;
     }
+    Bunbunmaru::Shutdown();
     Hud::Shutdown();
     if (menuBackground.data)
         C3D_TexDelete(&menuBackground);
@@ -345,11 +356,6 @@ bool FadePendingScene()
     const int to = g_Supervisor.curState;
     if (Records::WaitingForPanel())
         return false;
-    if (to == SUPERVISOR_STATE_NEXT_STAGE || to == SUPERVISOR_STATE_NEXT_STAGE_USELESS)
-    {
-        fadeInRemaining = fadeOutRemaining = 0;
-        return false;
-    }
     if (!fadeOutRemaining)
     {
         if (from == to || FirstSceneFrame() || from == SUPERVISOR_STATE_INIT ||
@@ -379,13 +385,13 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
     C2D_SetTintMode(C2D_TintMult);
     C2D_SceneBegin(top);
     if (g_Supervisor.curState == SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME &&
-        Records::ShowingReplaySave())
+        Records::ShowingPostGame())
     {
         Blend(true);
-        Records::DrawReplaySave(true);
+        Records::DrawPostGame(true);
         C2D_Flush();
         C2D_SceneBegin(bottom);
-        Records::DrawReplaySave(false);
+        Records::DrawPostGame(false);
         return;
     }
     if (Records::Active())

@@ -1,3 +1,4 @@
+#include <bunbunmaru.hpp>
 #include "Training.hpp"
 #include "AsciiManager.hpp"
 #include "Renderer.hpp"
@@ -144,7 +145,7 @@ constexpr const char *names[] = {"key:A", "key:B", "key:X", "key:Y", "key:L", "k
 constexpr const char *titles[] = {"", "Option", "Gameplay", "Controls", "Display", "Audio", "Content", "Key Config"};
 constexpr const char *mainRows[] = {"Start", "Extra Start", "Practice Start", "Replay",
                                     "Score", "Music Room", "Option"};
-constexpr const char *options[] = {"Gameplay", "Controls", "Display", "Audio", "Content", "Back"};
+constexpr const char *options[] = {"Gameplay", "Controls", "Display", "Audio", "Content", "Check for Updates"};
 constexpr const char *content[] = {"Language", "Player Sprites", "Reset Defaults", "Back"};
 constexpr const char *gameplay[] = {"Player", "SlowMode", "PoC", "Back"};
 constexpr const char *controls[] = {"Toggle Fire", "Toggle Focus", "Key Config", "Back"};
@@ -178,7 +179,7 @@ RowLayout Layout(Page view)
 
 void TouchRow(int x, int y)
 {
-    if (waitingForStart || remap || !titleMenu || !TitlePanel(*titleMenu) || transitionFrame < MenuFrames)
+    if (Bunbunmaru::Active() || waitingForStart || remap || !titleMenu || !TitlePanel(*titleMenu) || transitionFrame < MenuFrames)
     {
         return;
     }
@@ -417,6 +418,10 @@ void ReadButtons(u32 held, u32 down)
             if (!Selection::Touch(point.px, point.py))
                 TouchRow(point.px, point.py);
         }
+        else if (g_Supervisor.curState == SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME)
+        {
+            buttons |= Records::TouchPostGame(point.px, point.py);
+        }
         else if (g_Supervisor.curState == SUPERVISOR_STATE_MUSICROOM)
         {
             MusicScreen::Touch(point.px, point.py);
@@ -562,6 +567,11 @@ void OpenOptions()
 }
 void UpdateOptions(MainMenu &menu)
 {
+    if (Bunbunmaru::Active())
+    {
+        Bunbunmaru::Input();
+        return;
+    }
     ++menu.stateTimer;
     if (remap)
     {
@@ -592,6 +602,11 @@ void UpdateOptions(MainMenu &menu)
     const bool select = WAS_PRESSED_RAW(TH_BUTTON_SELECTMENU);
     const bool back = WAS_PRESSED_RAW(TH_BUTTON_RETURNMENU);
     int row = menu.cursor;
+    if (!back && page == Options && select && row == count - 1)
+    {
+        Bunbunmaru::Check();
+        return;
+    }
     if (back || (select && row == count - 1))
     {
         if (page == Options)
@@ -735,7 +750,10 @@ static void DrawPanel(Panel panel, int slide, unsigned opacity, int elapsed)
         const int x = view == Main ? 24 : 22;
         // TH06 draws at 315 - tile width - 5, including both 5px gutters.
         const int right = 305 + rowX + offset;
-        Label(rows[view][i], x + rowX + offset, y, selected, disabled, 0, alpha);
+        if (view == Options && i == count - 1)
+            Bunbunmaru::DrawLabel(x + rowX + offset, y, selected, alpha);
+        else
+            Label(rows[view][i], x + rowX + offset, y, selected, disabled, 0, alpha);
         if (const char *value = Value(view, cursor, i))
         {
             if (view == Keys)
@@ -757,6 +775,8 @@ static void DrawPanel(Panel panel, int slide, unsigned opacity, int elapsed)
             Label("%", right, y, selected, false, 2, alpha);
         }
     }
+    if (view == Main)
+        Bunbunmaru::DrawVersion(slide, opacity);
 }
 
 float LogoDrop()
@@ -808,6 +828,7 @@ void PresentMenu()
         return;
     }
     DrawPanel(current, 0, 255, titleEntrance);
+    Bunbunmaru::Draw();
     if (tappedRow == current.cursor && highlightFrames > 0)
         --highlightFrames;
 }

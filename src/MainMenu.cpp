@@ -1763,7 +1763,9 @@ u32 MainMenu::OnUpdateSelectPracticeStage()
     case MENU_SUBSTATE_SELECT_INPUT:
         allowedStages = g_GameManager.clrd[g_GameManager.character * 2 + g_GameManager.shotType]
                             .difficultyClearedWithoutRetries[g_Supervisor.cfg.defaultDifficulty];
-        if (allowedStages < 0)
+        if (Ctr::Training::FullyUnlocked())
+            allowedStages = 6;
+        else if (allowedStages < 0)
         {
             allowedStages = 1;
         }
@@ -1826,7 +1828,7 @@ bool ReplayFileMatches(const std::string &name)
            name.compare(10, 4, ".rpy") == 0;
 }
 
-static void CacheReplayList(MainMenu &menu)
+void MainMenu::CacheReplayList(MainMenu &menu)
 {
     const fs::path directory = FileSystem::GetPrefPath("replay");
     std::error_code error;
@@ -1844,6 +1846,7 @@ static void CacheReplayList(MainMenu &menu)
     }
     std::sort(paths.begin(), paths.end());
     menu.replayFilesNum = 0;
+    int nextNumber = 1;
     for (const auto &path : paths)
     {
         if (menu.replayFilesNum >= 45)
@@ -1859,8 +1862,9 @@ static void CacheReplayList(MainMenu &menu)
             menu.replays[index].data = file->data;
             SDL_strlcpy(menu.replayFilenames[index], path.string().c_str(), sizeof(menu.replayFilenames[index]));
             const auto name = path.filename().string();
-            const auto label = ReplayFileMatches(name) ? "User " : "No." + name.substr(4, 2);
-            SDL_strlcpy(menu.replayLabels[index], label.c_str(), sizeof(menu.replayLabels[index]));
+            const int number = ReplayFileMatches(name) ? nextNumber : std::stoi(name.substr(4, 2));
+            nextNumber = number + 1;
+            snprintf(menu.replayLabels[index], sizeof(menu.replayLabels[index]), "No.%02d", number);
         }
         ReplayManager::FreeReplay(file);
     }

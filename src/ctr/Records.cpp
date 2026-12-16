@@ -10,9 +10,11 @@
 #include "ResultScreen.hpp"
 #include "SoundPlayer.hpp"
 #include "Supervisor.hpp"
+#include "Training.hpp"
 #include <algorithm>
 #include <citro2d.h>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -57,7 +59,8 @@ std::unique_ptr<ResultScreen> rankings;
 bool musicActive, returning;
 int musicFrame;
 u32 stageScores[60][7];
-C3D_Tex atlas{}, backdrops{};
+C3D_Tex atlas{}, backdrops{}, postArt{};
+std::unique_ptr<MainMenu> history;
 std::unordered_map<std::string, Tex3DS_SubTexture> tiles;
 constexpr u32 White = 0xffffffff, Dim = 0xffb7a5b9, Gold = 0xffa0e0ff, Rose = 0xffd6c6f4;
 float offset, vertical, opacity;
@@ -90,6 +93,25 @@ void select()
 {
     g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
 }
+bool readRegions(FILE *file, unsigned count, float width, float height)
+{
+    for (u32 i = 0; i < count; ++i)
+    {
+        struct
+        {
+            char key[16];
+            u16 x, y, w, h;
+        } box;
+        if (fread(&box, sizeof(box), 1, file) != 1)
+        {
+            return false;
+        }
+        auto &[key, x, y, w, h] = box;
+        tiles[key] = {w, h, x / width, 1 - y / height, (x + w) / width, 1 - (y + h) / height};
+    }
+    return true;
+}
+
 bool load()
 {
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_LOCALIZED("records.bin"), "rb"),
@@ -99,20 +121,8 @@ bool load()
     {
         return false;
     }
-    for (u32 i = 0; i < 321; ++i)
-    {
-        struct
-        {
-            char key[16];
-            u16 x, y, w, h;
-        } box;
-        if (fread(&box, sizeof(box), 1, file.get()) != 1)
-        {
-            return false;
-        }
-        auto &[key, x, y, w, h] = box;
-        tiles[key] = {w, h, x / 1024.f, 1 - y / 512.f, (x + w) / 1024.f, 1 - (y + h) / 512.f};
-    }
+    if (!readRegions(file.get(), 321, 1024, 512))
+        return false;
     for (auto *texture : {&backdrops, &atlas})
     {
         if (!texture->data && !C3D_TexInit(texture, 1024, 512, texture == &atlas ? GPU_RGBA4 : GPU_RGB565))
@@ -204,7 +214,7 @@ void background(const char *key, bool top, float alpha = 1)
     tile(key, 0, 120, White, 1, 400, false, &backdrops);
     opacity = 1;
 }
-void drawBoard()
+void drawBoard(const ResultScreen &board, int difficulty, int player, int shot)
 {
     tile(id("level", difficulty), 16, 46.5f);
     tile(id("name", player), 125, 46);
@@ -217,7 +227,7 @@ void drawBoard()
     mid("Slow", 237, 65, Rose);
     mid("Cnt", 270, 65, Rose);
     rule(13, 73, 280);
-    auto *node = scores->scoreLists[difficulty][player * 2 + shot].next;
+    auto *node = board.scoreLists[difficulty][player * 2 + shot].next;
     for (int i = 0; i < 10 && node; ++i, node = node->next)
     {
         const auto &s = *node->data;
@@ -394,39 +404,82 @@ void drawStats(bool top)
         print(236, 112 + i * 25, 13, Rose, 78, "%5u", values[i]);
     }
 }
+struct StageGrid
+{
+    int stages[7]{};
+    int count = 0;
+    int rows, top, slowdown, divider;
+
+    explicit StageGrid(const ReplayFile &file)
+    {
+        for (int stage = 0; stage < 7; ++stage)
+            if (file.head.stageReplayDataOffsets[stage])
+                stages[count++] = stage;
+        rows = count > 3 ? (count + 1) / 2 : count;
+        const int height = (std::max(1, rows) - 1) * 16 + 14;
+        divider = std::max(172, (100 + height + 22 + 3) / 4 * 4);
+        const int available = divider - 104;
+        const int gap = std::clamp(available - height - 14, 4, 16);
+        top = 107 + (available - height - gap - 14) / 2;
+        slowdown = top + height + gap;
+    }
+
+    int at(int x, int y) const
+    {
+        if (y < top - 8 || y >= top - 8 + rows * 16)
+            return -1;
+        const int i = (count > 3 && x >= 160 ? rows : 0) + (y - top + 8) / 16;
+        return i < count ? stages[i] : -1;
+    }
+
+    int across(int stage) const
+    {
+        if (count > 3)
+            for (int i = 0; i < count; ++i)
+                if (stages[i] == stage)
+                    return stages[i < rows ? std::min(count - 1, i + rows) : i - rows];
+        return stage;
+    }
+};
+
+void replayTable(const MainMenu &m, int idx)
+{
+    tile("No", 17, 50, Rose);
+    tile("Name", 47, 50, Rose);
+    tile("Date", 104, 50, Rose);
+    tile("Player", 150, 50, Rose);
+    tile("Rank", 218, 50, Rose);
+    rule(18, 58, 272);
+    if (!m.replayFilesNum)
+    {
+        mid("none", 136, 124);
+    }
+    const int first = std::clamp(idx - 5, 0, std::max(0, int(m.replayFilesNum) - 11));
+    for (int i = first; i < std::min<int>(first + 11, m.replayFilesNum); ++i)
+    {
+        const auto &d = m.replays[i].data;
+        int y = 70 + 15 * (i - first);
+        if (i == idx)
+        {
+            arrow(8, y);
+        }
+        u32 color = i == idx ? White : Dim;
+        const char *label = m.replayLabels[i];
+        text(label + 3, 17, y, 10, color, 26);
+        print(73, y, 10, color, 53, "%-8.8s", d.name);
+        print(120, y, 10, color, 37, "%.5s", d.date);
+        mid(id("short", d.shotType), 170, y, color);
+        mid(id("diff", d.difficulty), 240, y, color, 1, 55);
+    }
+}
+
 void drawReplay(bool top, int step, int cursor)
 {
     auto &m = *replays;
     int idx = m.chosenReplay;
     if (top)
     {
-        tile("No", 17, 50, Rose);
-        tile("Name", 47, 50, Rose);
-        tile("Date", 104, 50, Rose);
-        tile("Player", 150, 50, Rose);
-        tile("Rank", 218, 50, Rose);
-        rule(18, 58, 272);
-        if (!m.replayFilesNum)
-        {
-            mid("none", 136, 124);
-        }
-        const int first = std::clamp(idx - 5, 0, std::max(0, int(m.replayFilesNum) - 11));
-        for (int i = first; i < std::min<int>(first + 11, m.replayFilesNum); ++i)
-        {
-            const auto &d = m.replays[i].data;
-            int y = 70 + 15 * (i - first);
-            if (i == idx)
-            {
-                arrow(8, y);
-            }
-            u32 color = i == idx ? White : Dim;
-            const char *label = m.replayLabels[i];
-            text(label[0] == 'N' ? label + 3 : label, 17, y, 10, color, 26);
-            print(73, y, 10, color, 53, "%-8.8s", d.name);
-            print(120, y, 10, color, 37, "%.5s", d.date);
-            mid(id("short", d.shotType), 170, y, color);
-            mid(id("diff", d.difficulty), 240, y, color, 1, 55);
-        }
+        replayTable(m, idx);
         return;
     }
     if (!m.replayFilesNum)
@@ -435,49 +488,49 @@ void drawReplay(bool top, int step, int cursor)
     }
     auto &file = m.replays[idx];
     auto &d = file.data;
-    if (step <= 1)
+    const StageGrid grid(file);
+    if (step <= 1 && m.replayFilesNum > 1)
     {
-        arrows(20);
+        arrow(10, 23, -1);
+        arrow(304, 23);
     }
-    print(160, 19, 11, Gold, 215, "Replay %.5s   %.5s", m.replayLabels[idx], d.date);
-    print(160, 41, 17, White, 178, "%.8s", d.name);
-    mid(id("name", d.shotType / 2), 96, 62);
-    mid(id("shot", d.shotType), 162, 62);
-    mid(id("diff", d.difficulty), 227, 62);
-    tile("Stage", 24, 83, Gold);
-    rule(66, 83, 100);
-    mid("Last Score", 160, 83, Gold);
-    rule(220, 83, 296);
-    for (int j = 0; j < 7; ++j)
+    print(84, 23, 12, Gold, 112, "Replay No.%d", std::atoi(m.replayLabels[idx] + 3));
+    rule(148, 23, 218);
+    print(259, 23, 14, Dim, 66, "%.5s", d.date);
+    print(160, 43, 16, White, 178, "%.8s", d.name);
+    mid(id("name", d.shotType / 2), 77, 65, Rose, 1.15f, 76);
+    mid(id("shot", d.shotType), 160, 65, Rose, 1.15f, 76);
+    mid(id("diff", d.difficulty), 243, 65, Gold, 1.15f, 76);
+    tile("Stage", 28, 85, step == 2 ? Gold : Dim);
+    rule(76, 85, 292);
+    for (int col = 0; col < (grid.count > 3 ? 2 : 1); ++col)
     {
-        int x = j < 6 ? 49 + 132 * (j / 3) : 113, y = j < 6 ? 103 + 16 * (j % 3) : 151;
-        bool valid = file.head.stageReplayDataOffsets[j];
-        bool active = step == 2 ? cursor == j : step == 3 && m.selectedStage == j;
-        if (active)
+        const int first = col * grid.rows;
+        const int end = std::min(grid.count, first + grid.rows);
+        const int center = grid.count <= 3 ? 160 : (col ? 226 : 94);
+        int digits = 1;
+        for (int i = first; i < end; ++i)
+            digits = std::max(digits, int(std::to_string(stageScores[idx][grid.stages[i]]).size()) + 1);
+        const int width = std::min(94, digits * 12);
+        const int left = center - (width + 24) / 2;
+        for (int i = first; i < end; ++i)
         {
-            arrow(x - 9, y);
-        }
-        u32 color = valid && (active || step < 2) ? White : Dim;
-        if (j < 6)
-        {
-            print(x + 5, y, 11, color, 12, "%d", j + 1);
-        }
-        else
-        {
-            text(d.difficulty == 5 ? "PH" : "EX", x, y, 10, color);
-        }
-        if (valid)
-        {
-            print(x + 68, y, 10, color, 88, "%9u0", stageScores[idx][j]);
-        }
-        else
-        {
-            text("----------", x + 24, y, 10, 0xff827784);
+            const int stage = grid.stages[i];
+            const int y = grid.top + (i - first) * 16;
+            const bool active = step == 2 ? cursor == stage : step == 3 && m.selectedStage == stage;
+            const u32 color = active || step < 2 ? White : Dim;
+            if (active)
+                arrow(left - 11, y);
+            if (stage == 6)
+                print(left + 6, y, 13, color, 22, "%s", d.difficulty == 5 ? "PH" : "EX");
+            else
+                print(left + 6, y, 14, color, 12, "%d", stage + 1);
+            print(left + 24 + width / 2, y, 14, color, width, "%u0", stageScores[idx][stage]);
         }
     }
-    mid("slow", 113, 174, Rose, .86f);
-    print(209, 174, 12, White, 91, "%.3f%%", double(d.slowdownRate));
-    rule(28, 190, 292);
+    mid("slow", 112, grid.slowdown, Rose, 1, 86);
+    print(208, grid.slowdown, 14, White, 86, "%.3f%%", double(d.slowdownRate));
+    rule(28, grid.divider, 292);
     if (step == 3)
     {
         const char *modes[] = {"normal", "skip", "boss"};
@@ -488,7 +541,7 @@ void drawReplay(bool top, int step, int cursor)
     }
     else
     {
-        mid("play", 160, 211);
+        mid("play", 160, 207, White, 1.25f);
     }
 }
 } // namespace
@@ -554,6 +607,7 @@ static void Dismiss()
 {
     scores = nullptr;
     postGame = nullptr;
+    history.reset();
     replays = nullptr;
     returning = musicActive = waitingForPanel = false;
     tapY = -1;
@@ -585,13 +639,32 @@ void Close()
         C3D_TexDelete(&atlas);
         atlas = {};
     }
+    if (postArt.data)
+    {
+        C3D_TexDelete(&postArt);
+        postArt = {};
+    }
     tiles.clear();
     Dismiss();
 }
 void OpenPostGame(ResultScreen &screen)
 {
-    if (load())
-        postGame = &screen;
+    if (!load())
+        return;
+    std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_LOCALIZED("postgame.bin"), "rb"), fclose);
+    if (!file || !readRegions(file.get(), 5, 256, 256) ||
+        !C3D_TexInit(&postArt, 256, 256, GPU_RGBA4))
+        return;
+    if (fread(postArt.data, postArt.size, 1, file.get()) != 1)
+    {
+        Close();
+        return;
+    }
+    C3D_TexSetFilter(&postArt, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexFlush(&postArt);
+    history = std::make_unique<MainMenu>();
+    MainMenu::CacheReplayList(*history);
+    postGame = &screen;
 }
 
 void RememberPlayback(const char *path)
@@ -605,17 +678,84 @@ static int SaveState()
         postGame->lastResultScreenState : postGame->resultScreenState;
 }
 
-bool ShowingReplaySave()
+bool ShowingPostGame()
 {
     if (!postGame)
         return false;
     const int state = SaveState();
-    return state >= RESULT_STATE_REPLAY_SAVE_PROMPT && state <= RESULT_STATE_REPLAY_OVERWRITE &&
-           (postGame->resultScreenState != RESULT_STATE_REPLAY_SAVE_PROMPT || postGame->frameTimer > 60);
+    return state >= RESULT_STATE_ENTER_NAME && state <= RESULT_STATE_FINAL_STATS_WAIT;
 }
 
-void DrawReplaySave(bool top)
+u16 TouchPostGame(int x, int y)
 {
+    if (!postGame || x < 40 || x >= 280 || y < 110 || y >= 170)
+        return 0;
+    const int state = postGame->resultScreenState;
+    if ((state == RESULT_STATE_REPLAY_SAVE_PROMPT && postGame->frameTimer >= 80) ||
+        (state == RESULT_STATE_REPLAY_OVERWRITE && postGame->frameTimer >= 20))
+    {
+        postGame->cursor = x < 160 ? 0 : 1;
+        return TH_BUTTON_SHOOT;
+    }
+    return 0;
+}
+
+static void DrawSkills(bool top)
+{
+    const auto &game = g_GameManager;
+    const auto &stats = *game.globals;
+    background(top ? "result" : "resultLower", top);
+    if (!top)
+        return;
+    frame = SaveState() == RESULT_STATE_FINAL_STATS_WAIT ?
+        std::max(0, PanelEntranceFrames - int(postGame->frameTimer)) : postGame->frameTimer;
+    entrance(0, -48, -8);
+    tile("skills", 34, 119, White, 1, 192, false, &postArt);
+    const float duration = game.difficulty < DIFF_EXTRA ? 180621.f :
+                           game.difficulty == DIFF_EXTRA ? 80000.f : 85000.f;
+    const float progress = game.finished ? 100.f : std::min(99.f, game.totalPlayTime * 100.f / duration);
+    const float rate = g_Supervisor.fpsAccumulator > 0 ?
+        g_Supervisor.framerateMultiplier / g_Supervisor.fpsAccumulator : 1.f;
+    const float slowdown = std::clamp((1.f - rate) * 200.f, 0.f, 100.f);
+    const auto value = [](int row, const char *format, auto... args) {
+        char buf[32];
+        const int length = snprintf(buf, sizeof(buf), format, args...);
+        const float width = std::min(107.f, length * 12.25f);
+        text(buf, 288 - width, 73 + (33 * row + 1) / 2, 14, White, 107);
+    };
+    value(0, "%d%d", int(stats.guiScore), int(stats.numRetries));
+    const auto rank = id("diff", game.difficulty);
+    const int width = std::min(106, int(tiles.at(rank).width * 1.15f));
+    tile(rank, 288 - width, 90, White, 1.15f, width);
+    value(2, "%.2f%%", progress);
+    value(3, "%d", int(stats.numRetries));
+    value(4, "%d", int(stats.deaths));
+    value(5, "%d", int(stats.bombsUsed));
+    value(6, "%d", int(stats.spellCardsCaptured));
+    value(7, "%.2f%%", slowdown);
+}
+
+void DrawPostGame(bool top)
+{
+    if (SaveState() == RESULT_STATE_ENTER_NAME)
+    {
+        background(top ? "result" : "resultLower", top);
+        frame = postGame->frameTimer;
+        entrance(0, -48, -8);
+        if (top)
+        {
+            tile("logo", 12, 17.5f);
+            drawBoard(*postGame, postGame->diffPlayed, postGame->charUsed / 2, postGame->charUsed % 2);
+        }
+        else
+            print(160, 120, 18, White, 290, "Score name");
+        return;
+    }
+    if (SaveState() == RESULT_STATE_FINAL_STATS_SHOW || SaveState() == RESULT_STATE_FINAL_STATS_WAIT)
+    {
+        DrawSkills(top);
+        return;
+    }
     const auto &screen = *postGame;
     const int state = SaveState();
 
@@ -623,13 +763,33 @@ void DrawReplaySave(bool top)
     const bool unavailable = state == RESULT_STATE_REPLAY_CANNOT_SAVE;
     const bool naming = state == RESULT_STATE_REPLAY_SAVING;
     const int slot = std::clamp(int(screen.chosenReplayIdx), 0, 14);
-    background(top ? "replay" : "replayLower", top);
+    const bool leaving = screen.resultScreenState == RESULT_STATE_EXITING;
+    const bool overview = question || unavailable;
+    frame = leaving ? std::max(0, PanelEntranceFrames - int(screen.frameTimer)) :
+            overview ? std::max(0, int(screen.frameTimer) - 60) : screen.frameTimer;
+    if (overview && !leaving && frame < PanelBackdropFrames)
+    {
+        background(top ? "result" : "resultLower", top);
+        const float blend = PanelBackdropOpacity(frame);
+        if (!blend)
+            return;
+        background(top ? "replay" : "replayLower", top, blend);
+    }
+    else
+        background(top ? "replay" : "replayLower", top);
     if (top)
     {
+        if (overview || leaving || state == RESULT_STATE_REPLAY_SELECT_SAVE_SLOT)
+            entrance(0, -48, -8);
+        if (overview && history->replayFilesNum)
+            tile(id("hero", history->replays[0].data.shotType / 2), 272, 120, 0xd0ffffff);
         tile("repLogo", 55, 14);
         mid("Replay", 144, 30);
-        if (question || unavailable)
+        if (overview)
+        {
+            replayTable(*history, 0);
             return;
+        }
 
         tile("No", 58, 50, Rose);
         tile("Name", 88, 50, Rose);
@@ -646,7 +806,7 @@ void DrawReplaySave(bool top)
             print(68, y, 10, color, 20, "%02d", i + 1);
             const auto &file = screen.replays[i];
             const bool preview = naming && i == slot;
-            if (!preview && file.head.magic != REPLAY_MAGIC)
+            if (!preview && (file.head.magic != REPLAY_MAGIC || file.data.shotType >= SHOT_COUNT))
             {
                 text("--------", 88, y, 10, color, 64);
                 continue;
@@ -659,6 +819,7 @@ void DrawReplaySave(bool top)
         return;
     }
 
+    entrance(0, 0, 24);
     if (unavailable)
     {
         print(160, 90, 14, White, 300, "Cannot save replay");
@@ -669,16 +830,14 @@ void DrawReplaySave(bool top)
     }
     else if (question || state == RESULT_STATE_REPLAY_OVERWRITE)
     {
-        if (question)
-        {
-            print(160, 60, 16, White, 300, "Save");
-            print(160, 88, 14, White, 300, "Save replay?");
-        }
-        else
-            print(160, 76, 14, White, 300, "Overwrite No.%02d?", slot + 1);
-        print(100, 138, 15, screen.cursor == 0 ? Gold : Dim, 80, "Yes");
-        print(220, 138, 15, screen.cursor == 1 ? Gold : Dim, 80, "No");
-        arrow(screen.cursor == 0 ? 68 : 188, 138);
+        const auto prompt = [](const char *key, int x, int y, bool selected, bool dim) {
+            const float scale = selected ? 1.08f : 1.f;
+            const float center = y + tiles.at(key).height * scale / 2 - (selected ? 2 : 0);
+            tile(key, x, center, dim ? 0xb3ffffff : White, scale, 310, true, &postArt);
+        };
+        prompt(question ? "save" : "replace", 160, 76, false, false);
+        prompt("yes", 100, 128, screen.cursor == 0, screen.cursor != 0);
+        prompt("no", 220, 128, screen.cursor == 1, screen.cursor != 1);
     }
     else
     {
@@ -713,6 +872,7 @@ void Open(ResultScreen &screen)
     {
         return;
     }
+    screen.cheatCodeStep = 0;
     scores = &screen;
     page = Board;
     row = action = 0;
@@ -838,7 +998,7 @@ static void drawPanel(View view, bool top)
     case Board:
         if (top)
         {
-            drawBoard();
+            drawBoard(*scores, difficulty, player, shot);
         }
         else
         {
@@ -948,6 +1108,29 @@ void DrawBottom()
 {
     drawScreen(false);
 }
+static bool PracticeCode()
+{
+    auto &step = scores->cheatCodeStep;
+    if (page != Board || difficulty != DIFF_EXTRA || !(hidKeysHeld() & (KEY_L | KEY_R)))
+    {
+        step = 0;
+        return false;
+    }
+    const u32 pressed = hidKeysDown() & ~(KEY_L | KEY_R);
+    if (!pressed)
+        return true;
+    const u32 expected = step < 5 ? KEY_START : step < 7 ? KEY_A : KEY_B;
+    if (pressed != expected)
+        step = pressed == KEY_START ? 1 : 0;
+    else if (++step == 10)
+    {
+        step = 0;
+        Training::UnlockAll();
+        g_SoundPlayer.PlaySoundByIdx(SOUND_EXTEND, 0);
+    }
+    return true;
+}
+
 bool Update()
 {
     frame = std::min(PanelEntranceFrames, frame + 1);
@@ -962,6 +1145,8 @@ bool Update()
     {
         return false;
     }
+    if (scores && PracticeCode())
+        return false;
     previous = currentView();
     if (page == Board)
     {
@@ -1100,51 +1285,26 @@ u16 ReplayInput(u32 down)
         y = -1;
     }
     if (m.menuSubState == 1)
-    {
         m.selectedStage = -1;
-        if (!m.replayFilesNum)
-        {
-            return 0;
-        }
-        if (y >= 190 && x >= 112 && x < 208)
-        {
-            return TH_BUTTON_SHOOT;
-        }
-        if (y >= 0 && y < 42)
-        {
-            return x < 160 ? TH_BUTTON_UP : TH_BUTTON_DOWN;
-        }
-        if (y >= 95 && y < 160)
-        {
-            int j = y >= 143 ? 6 : (x >= 160 ? 3 : 0) + (y - 95) / 16;
-            if (m.replays[m.cursor].head.stageReplayDataOffsets[j])
-            {
-                m.selectedStage = j;
-                return TH_BUTTON_SHOOT;
-            }
-        }
-    }
-    else if (m.menuSubState == 2)
+    if ((m.menuSubState == 1 || m.menuSubState == 2) && m.replayFilesNum)
     {
-        if (y >= 190 && x >= 112 && x < 208)
+        const StageGrid grid(m.replays[m.chosenReplay]);
+        if (y >= grid.divider && x >= 112 && x < 208)
+            return TH_BUTTON_SHOOT;
+        if (m.menuSubState == 1 && y >= 0 && y < 42)
+            return x < 160 ? TH_BUTTON_UP : TH_BUTTON_DOWN;
+        const int stage = grid.at(x, y);
+        if (stage >= 0 && m.menuSubState == 1)
         {
+            m.selectedStage = stage;
             return TH_BUTTON_SHOOT;
         }
-        if (y >= 95 && y < 160)
+        if (m.menuSubState == 2)
         {
-            int j = y >= 143 ? 6 : (x >= 160 ? 3 : 0) + (y - 95) / 16;
-            if (m.currentReplay->stageReplayData[j])
+            const int next = (down & (KEY_LEFT | KEY_RIGHT)) ? grid.across(m.cursor) : stage;
+            if (next >= 0 && next != m.cursor)
             {
-                m.cursor = j;
-                moved();
-            }
-        }
-        if (m.cursor < 6 && (down & (KEY_LEFT | KEY_RIGHT)))
-        {
-            int j = (m.cursor + 3) % 6;
-            if (m.currentReplay->stageReplayData[j])
-            {
-                m.cursor = j;
+                m.cursor = next;
                 moved();
             }
         }

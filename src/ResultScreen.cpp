@@ -1526,7 +1526,7 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
             {
                 vm->pendingInterrupt = 2;
             }
-            this->frameTimer = 0;
+            this->frameTimer = 59;
         }
         break;
     case RESULT_STATE_REPLAY_SAVING:
@@ -2150,7 +2150,7 @@ ZunResult ResultScreen::DrawFinalStats()
 
 u32 ResultScreen::OnDraw(ResultScreen *arg)
 {
-    if (Ctr::Records::Active() || Ctr::Records::ShowingReplaySave())
+    if (Ctr::Records::Active() || Ctr::Records::ShowingPostGame())
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     char charBuf[16];
     f32 offsetY;
@@ -2536,6 +2536,7 @@ ZunResult ResultScreen::AddedCallback(ResultScreen *arg)
                 .score = g_GameManager.globals->score;
         }
         arg->resultScreenState = RESULT_STATE_REPLAY_SAVE_PROMPT;
+        arg->frameTimer = 60;
         SDL_strlcpy(arg->replayName, arg->lsnmHeader.name, sizeof(arg->replayName));
     }
     arg->CountCaptures();

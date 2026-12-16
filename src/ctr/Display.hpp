@@ -5,7 +5,7 @@ namespace Ctr
 {
 void Log(const char *message);
 bool LoadMenuArt();
-bool Initialize();
+bool Initialize(const char *launchPath);
 bool Poll();
 bool FadePendingScene();
 bool FirstSceneFrame();

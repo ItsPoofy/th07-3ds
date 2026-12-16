@@ -94,7 +94,7 @@ def practice(root, tiles):
         ("Regular", "Practice a complete stage.", "Scores recorded"),
         ("Custom", "Practice a specific section or attack.", "Scores not recorded"),
     )):
-        title, description, card = selection_art.difficulty_art(root, stroke, i, name, "Practice", desc)
+        title, description, card = selection_art.difficulty_art(root, stroke, i, name, "Practice", desc, practice=True)
         tiles[f"title{i}"] = title
         tiles[f"desc{i}"] = description
         tiles[f"mode{i}"] = card

@@ -2,9 +2,9 @@
 
 ## Build the 3DSX
 
-Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the `3ds-dev` group, the 3DS portlibs for FreeType, JPEG, PNG, bzip2, and zlib, CMake, Ninja, and Python 3. Set `DEVKITPRO` and `DEVKITARM` to your SDK directories.
+Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the `3ds-dev` group, the 3DS portlibs for FreeType, JPEG, PNG, bzip2, and zlib, CMake, Ninja, and Python 3. Install the Python build dependencies with `python -m pip install Pillow certifi`. CMake fetches Mbed TLS 3.6.8 and verifies its SHA-256. Set `BUNBUNMARU_TLS_ARCHIVE` to a local archive for offline builds. Set `DEVKITPRO` and `DEVKITARM` to your SDK directories.
 
-Clone the repository with the shared 3DS renderer, SDL3, SDL3_image, and SDL3_ttf submodules.
+Clone the repository with Prismriver, Bunbunmaru, SDL3, SDL3_image, and SDL3_ttf submodules.
 
 ```sh
 git clone --recurse-submodules https://github.com/ItsPoofy/th07-3ds.git

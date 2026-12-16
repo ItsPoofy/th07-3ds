@@ -493,6 +493,8 @@ bool Touch(int x, int y)
 }
 bool DifficultyUnlocked(int level)
 {
+    if (FullyUnlocked())
+        return true;
     if (level == 4)
     {
         return g_GameManager.HasReachedMaxClearsAnyShotType();

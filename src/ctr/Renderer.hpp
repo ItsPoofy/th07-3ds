@@ -79,8 +79,13 @@ class Renderer final : public ZunGraphics
     bool WideMenu() const { return wideMenu; }
 
     bool Init();
+    struct Ring
+    {
+        Float2 center;
+        u8 alpha;
+    };
     void DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned count,
-                   const Float2 *centers, unsigned ringCount);
+                   const Ring *rings, unsigned ringCount);
     C3D_Tex *PortraitTexture(GfxTextureHandle handle)
     {
         if (!handle.id || handle.id >= textures.size() || !textures[handle.id].gpu.data)

@@ -8,5 +8,8 @@
 	path = vendored/SDL_ttf
 	url = https://github.com/libsdl-org/SDL_ttf.git
 [submodule "external/touhou-3ds-renderer"]
-	path = external/touhou-3ds-renderer
-	url = ../touhou-3ds-renderer.git
+	path = external/Prismriver
+	url = ../Prismriver.git
+[submodule "external/Bunbunmaru"]
+	path = external/Bunbunmaru
+	url = ../Bunbunmaru.git

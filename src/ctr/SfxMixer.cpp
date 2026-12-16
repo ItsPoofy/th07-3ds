@@ -23,6 +23,20 @@ uint64_t playingMask = 0;
 constexpr unsigned Chunk = 256;
 int32_t mixed[Chunk * 2]; // Single callback owner; keep off NDSP's 4 KiB stack.
 
+// Keep quiet effects linear and round off peaks when voices overlap.
+int16_t LimitPeak(int sample)
+{
+    constexpr int knee = 24576;
+    constexpr int range = 32768 - knee;
+    const int magnitude = std::abs(sample);
+    if (magnitude <= knee)
+        return int16_t(sample);
+
+    const int excess = magnitude - knee;
+    const int limited = 32768 - range * range / (range + excess);
+    return int16_t(sample < 0 ? -limited : limited);
+}
+
 int Sample(const Effect &effect, unsigned frame, unsigned channel)
 {
     return frame < effect.frames ? effect.pcm[frame * effect.channels + channel] : 0;
@@ -171,19 +185,7 @@ void CtrSfxMixer::Render(int16_t *stereo, unsigned frames, int volume)
                 playingMask &= ~(uint64_t{1} << id);
         }
 
-        // Clip only after accumulating every voice at its original gain.
-        if (volume == 100)
-        {
-            for (unsigned sample = 0; sample < count * 2; ++sample)
-                output[sample] = int16_t(std::clamp<int32_t>(mixed[sample], -32768, 32767));
-        }
-        else
-        {
-            for (unsigned sample = 0; sample < count * 2; ++sample)
-            {
-                const int value = mixed[sample] * volume / 100;
-                output[sample] = int16_t(std::clamp(value, -32768, 32767));
-            }
-        }
+        for (unsigned sample = 0; sample < count * 2; ++sample)
+            output[sample] = LimitPeak(mixed[sample] * volume / 100);
     }
 }

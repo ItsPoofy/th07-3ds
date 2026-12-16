@@ -126,6 +126,7 @@ struct MainMenu
     u32 OnUpdateSelectCharacter();
     u32 OnUpdateSelectShotType();
 
+    static void CacheReplayList(MainMenu &menu);
     u32 OnUpdateSelectReplay();
     u32 OnUpdateSelectPracticeStage();
 

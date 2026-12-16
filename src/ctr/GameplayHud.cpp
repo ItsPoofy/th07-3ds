@@ -47,7 +47,6 @@ int enemyIndex = 0;
 int restingFace[2]{};
 int dialogueOpacity[2] = {255, 255};
 float dialoguePanel = 0;
-bool mainBossSeen = false;
 int cards = 0;
 int fade = 0;
 int lives = 0;
@@ -325,7 +324,6 @@ void SetEnemy(int sprite)
         return;
     }
     enemyIndex = index;
-    mainBossSeen = false;
     if (index % 2 == 0)
     {
         restingFace[0] = 0;
@@ -396,15 +394,11 @@ void Update()
     dialoguePanel = std::clamp(dialoguePanel + (dialogue ? 1.f / 12 : -1.f / 18), 0.f, 1.f);
     if (!dialogue)
         dialogueOpacity[0] = dialogueOpacity[1] = 255;
-    // Main bosses stay on the card across the defeat-to-dialogue gap.
-    // Midbosses must leave when their encounter ends.
-    if ((enemyIndex % 2) && (g_Gui.bossPresent || speaking))
-        mainBossSeen = true;
-    const bool present = (g_Gui.bossPresent || speaking || mainBossSeen) && !g_Gui.impl->finishedStage;
+    const bool present = (g_Gui.bossPresent || speaking) && !g_Gui.impl->finishedStage;
     fade = std::clamp(fade + (present ? 1 : -1), 0, 60);
     if (g_Gui.bossPresent)
     {
-        lives = std::max(0, int(g_Gui.bossLifeMarkers)) + 1;
+        lives = std::max(0, int(g_Gui.bossLifeMarkers));
     }
 }
 

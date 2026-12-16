@@ -37,7 +37,7 @@ void AnmManager::TakeScreenshotIfRequested()
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 {
-    if (!Ctr::Initialize())
+    if (!Ctr::Initialize(argc > 0 ? argv[0] : nullptr))
         return SDL_APP_FAILURE;
     if (g_Supervisor.LoadConfig("th07.cfg") != ZUN_SUCCESS)
     {

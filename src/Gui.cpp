@@ -474,6 +474,7 @@ ZunResult Gui::ActualAddedCallback()
     if (IsInitialStageLoad())
     {
         memset(this->impl, 0, sizeof(GuiImpl));
+        Ctr::Hud::LoadSpellHud();
 
         if (g_AnmManager->LoadAnms(ANM_FILE_FRONT, "data/front.anm", ANM_OFFSET_FRONT) !=
             ZUN_SUCCESS)
@@ -768,12 +769,24 @@ struct DialogueStrip
 };
 static_assert(sizeof(DialogueStrip) == 20484);
 std::vector<DialogueStrip> dialogueStrips;
+bool largeDialogue = false;
 
 void LoadDialogueStrips(int stage)
 {
     char path[128];
-    snprintf(path, sizeof(path), TH07_LOCALIZED("msg%d.bin"), stage);
-    FILE *file = fopen(path, "rb");
+    FILE *file = nullptr;
+    if (Ctr::EffectiveSettings().english)
+    {
+        snprintf(path, sizeof(path), TH07_ASSET_ROOT "en/msg%d-252.bin", stage);
+        file = fopen(path, "rb");
+    }
+    largeDialogue = file != nullptr;
+    if (!file)
+    {
+        // Older conversions use the entire 320px strip.
+        snprintf(path, sizeof(path), TH07_LOCALIZED("msg%d.bin"), stage);
+        file = fopen(path, "rb");
+    }
     if (!file)
         return;
     fseek(file, 0, SEEK_END);
@@ -1227,7 +1240,7 @@ ZunResult GuiImpl::DrawDialogue()
                     continue;
                 line.pos = ZunVec3(48, panelTop + 12 + 28 * i, line.pos.z);
                 line.anchor = 3;
-                line.scale.x = line.prevScale.x = 352.f / 320;
+                line.scale.x = line.prevScale.x = largeDialogue ? 1.4f : 352.f / 320;
                 line.scale.y = line.prevScale.y = Ctr::EffectiveSettings().english ? line.scale.x : 1.4f;
                 g_AnmManager->DrawNoRotation(&line);
             }
@@ -1235,8 +1248,18 @@ ZunResult GuiImpl::DrawDialogue()
         return ZUN_SUCCESS;
     }
     for (auto &line : msg.dialogueLines)
-        if (line.visible && line.sprite)
+    {
+        if (!line.visible || !line.sprite)
+            continue;
+        if (largeDialogue)
+        {
+            auto enlarged = line;
+            enlarged.scale = enlarged.prevScale = {1.25f, 1.25f};
+            g_AnmManager->DrawInterpNoRotation(&enlarged);
+        }
+        else
             g_AnmManager->DrawInterpNoRotation(&line);
+    }
     g_AnmManager->DrawInterpNoRotation(&this->msg.introLines[0]);
     g_AnmManager->DrawInterpNoRotation(&this->msg.introLines[1]);
     return ZUN_SUCCESS;
@@ -1749,79 +1772,6 @@ static void DrawOriginalSpellInfo(GuiImpl &gui)
     g_AnmManager->DrawNoRotation(&gui.captureBonusVm);
 }
 
-static void DrawModernSpellInfo(const GuiImpl &gui)
-{
-    const auto &indicator = gui.spellcardBonusIndicator;
-    if (!indicator.visible || !indicator.sprite)
-        return;
-
-    // TH20 ascii.anm script 1 fades in at field Y + 21 over frames 90-120.
-    const int frame = indicator.currentTimeInScript.current;
-    const float fade = std::clamp((frame - 90) / 30.f, 0.f, 1.f);
-    if (fade == 0)
-        return;
-    AnmVm vm = gui.captureBonusVm;
-    vm.anchor = 3;
-    vm.color.bytes.a = static_cast<u8>(indicator.color.bytes.a * fade);
-    vm.prevColor = vm.color;
-    constexpr float infoTop = 16 + 21;
-    const float slide = std::max(0.f, gui.enemySpellcardName.pos.x - 256.f);
-
-    // TH07 packs both labels and a slash into sprite 131. Separate the labels
-    // so the history can change width and use TH20's counter positions.
-    const auto label = [&](int left, int width, float x) {
-        auto sprite = *indicator.sprite;
-        sprite.uvStart.x += left / sprite.textureWidth;
-        sprite.uvEnd.x = sprite.uvStart.x + width / sprite.textureWidth;
-        sprite.widthPx = width;
-        vm.sprite = &sprite;
-        vm.pos = ZunVec3(x + slide, infoTop - 3, 0);
-        g_AnmManager->DrawNoRotation(&vm);
-    };
-    label(0, 34, 230);
-    label(87, 34, 324);
-
-    // th20.exe 0x487622..0x487867 draws the bonus at 266, failure at 282
-    // and the per-shot history at 360. Keep the native TH07 font.
-    const auto text = [&](float x, const char *value) {
-        vm.pos = ZunVec3(x + slide, infoTop, 0);
-        vm.scale = vm.prevScale = {0.5f, 0.625f};
-        for (; *value; ++value)
-        {
-            if (*value != ' ')
-            {
-                vm.sprite = g_AnmManager->GetSprite(ANM_SPRITE_ASCII_LARGE_FONT + *value - 1);
-                g_AnmManager->DrawNoRotation(&vm);
-            }
-            vm.pos.x += 7;
-        }
-    };
-    const auto &spell = g_EnemyManager.spellcardInfo;
-    char value[16];
-    if (spell.isCapturing)
-    {
-        std::snprintf(value, sizeof(value), "%8d", spell.captureScore + spell.grazeBonusScore);
-        text(266, value);
-    }
-    else
-        text(282, "FAILED");
-
-    const auto &record = g_GameManager.catk[spell.spellcardIdx];
-    const int shot = g_GameManager.shotTypeAndCharacter;
-    const int captures = record.numSuccessesPerShot[shot];
-    const int attempts = record.numAttemptsPerShot[shot];
-    if (captures >= 100)
-        text(360, "MASTER");
-    else
-    {
-        if (attempts >= 100)
-            std::snprintf(value, sizeof(value), "%02d/99+", captures);
-        else
-            std::snprintf(value, sizeof(value), "%02d/%02d", captures, attempts);
-        text(360, value);
-    }
-}
-
 void Gui::DrawStageElements()
 {
     ZunVec3 timerPos;
@@ -1869,29 +1819,12 @@ void Gui::DrawStageElements()
         g_AnmManager->DrawInterpNoRotation(&this->impl->bombSpellcardNameBg);
         g_AnmManager->DrawInterp(&this->impl->bombSpellcardName);
     }
-    if (this->impl->enemySpellcardName.visible)
+    if (impl->enemySpellcardName.visible && !(Ctr::settings.modern && Ctr::Hud::DrawModernSpell(*impl)))
     {
-        this->impl->enemySpellcardNameBg.pos = this->impl->enemySpellcardName.pos;
-        const float savedOffsetY = g_AnmManager->offset.y;
-        const auto &title = this->impl->enemySpellcardName;
-        // TH07 text script 5 moves from 312 to 40. Remap only the moving part.
-        const float progress = Ctr::settings.modern && title.sprite
-            ? std::clamp((312.f - utils::Lerp(title.prevPos.y, title.pos.y, g_RenderAlpha)) /
-                             (312.f - 40.f), 0.f, 1.f)
-            : 0.f;
-        // TH20 ascii script 0 centers the backdrop at 16 half-pixels below the field top.
-        constexpr float fieldTop = 16.f;
-        g_AnmManager->offset.y += progress * (fieldTop + 8.f - 40.f);
-        g_AnmManager->DrawInterpNoRotation(&this->impl->enemySpellcardNameBg);
-        // TH20 text script 22 is top-anchored at zero. TH07 centers its text sprite.
-        if (progress > 0.f)
-            g_AnmManager->offset.y = savedOffsetY + progress * (fieldTop + title.sprite->heightPx * 0.5f - 40.f);
-        g_AnmManager->DrawInterp(&this->impl->enemySpellcardName);
-        g_AnmManager->offset.y = savedOffsetY;
-        if (Ctr::settings.modern)
-            DrawModernSpellInfo(*impl);
-        else
-            DrawOriginalSpellInfo(*impl);
+        impl->enemySpellcardNameBg.pos = impl->enemySpellcardName.pos;
+        g_AnmManager->DrawInterpNoRotation(&impl->enemySpellcardNameBg);
+        g_AnmManager->DrawInterp(&impl->enemySpellcardName);
+        DrawOriginalSpellInfo(*impl);
     }
     if (this->impl->stageClearBg.activeSpriteIdx >= 0)
     {
@@ -2036,6 +1969,7 @@ ZunResult Gui::DeletedCallback(Gui *arg)
     arg->FreeMsgFile();
     if (IsInitialStageLoad())
     {
+        Ctr::Hud::FreeSpellHud();
         g_AnmManager->ReleaseAnm(ANM_FILE_FRONT_0);
         g_AnmManager->ReleaseAnm(ANM_FILE_LOADING);
         g_AnmManager->ReleaseAnm(ANM_FILE_FACE_0);

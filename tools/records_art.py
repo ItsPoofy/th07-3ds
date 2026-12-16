@@ -203,16 +203,16 @@ def labels():
         label(f"card{i}", cards[i], 12, 210)
 
 
-def pack(images, opaque, key_bytes=16):
-    sheet = Image.new("RGBA", (1024, 512))
-    heights = np.zeros(1024, dtype=int)
+def pack(images, opaque, key_bytes=16, width=1024, height=512):
+    sheet = Image.new("RGBA", (width, height))
+    heights = np.zeros(width, dtype=int)
     regions = []
     for key, tile in sorted(images.items(), key=lambda pair: -pair[1].height):
         w, h = tile.size
         rows = np.lib.stride_tricks.sliding_window_view(heights, w).max(axis=1)
         x = int(rows.argmin())
         y = int(rows[x])
-        if y + h > 512:
+        if y + h > height:
             raise ValueError(f"Atlas overflow at {key}")
         sheet.paste(tile, (x, y))
         heights[x : x + w] = y + h
@@ -240,6 +240,23 @@ def build(private, english=False):
     if english:
         from english_art import records
         records(root, label, add)
+    from menu_art import render_button
+    from hud_art import first_texture
+    if english:
+        from english_art import composite
+        skills = composite(root, "result03")
+    else:
+        archive = Archive(root / "romfs/th07.dat")
+        skills = first_texture(archive, "result00.anm", page=3)
+    add("skills", skills.crop((0, 0, 256, 204)).resize((192, 153), Image.Resampling.LANCZOS))
+    pop = ImageFont.truetype(str(root / "DFPPOP1-SB.ttf"), 63, layout_engine=ImageFont.Layout.BASIC)
+    for key, text in (("save", "Save replay?"), ("replace", "Overwrite replay?"),
+                      ("yes", "Yes"), ("no", "No")):
+        add(key, render_button(text, pop, "#bbccff"))
+    postgame = {key: tiles.pop(key) for key in ("skills", "save", "replace", "yes", "no")}
+    regions, pixels = pack(postgame, False, width=256, height=256)
+    output_dir = root / "romfs" / ("en" if english else "")
+    (output_dir / "postgame.bin").write_bytes(b"".join(regions) + pixels)
     backdrops = {
         key: tiles.pop(key)
         for key in ("result", "resultLower", "replay", "replayLower")

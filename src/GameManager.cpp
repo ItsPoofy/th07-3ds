@@ -960,6 +960,8 @@ void GameManager::IncreaseCherryMax(i32 amount)
 
 ZunBool GameManager::HasReachedMaxClearsAnyDifficulty(i32 shotType)
 {
+    if (Ctr::Training::Custom() && Ctr::Training::FullyUnlocked())
+        return 1;
     return this->clrd[shotType].difficultyClearedWithRetries[DIFF_EASY] == 99 ||
            this->clrd[shotType].difficultyClearedWithRetries[DIFF_NORMAL] == 99 ||
            this->clrd[shotType].difficultyClearedWithRetries[DIFF_HARD] == 99 ||
@@ -968,6 +970,8 @@ ZunBool GameManager::HasReachedMaxClearsAnyDifficulty(i32 shotType)
 
 ZunBool GameManager::HasUnlockedPhantasm(i32 shotType)
 {
+    if (Ctr::Training::Custom() && Ctr::Training::FullyUnlocked())
+        return 1;
     i32 numSuccesses = 0;
     for (i32 i = 0; i < SPELLCARD_COUNT; i++)
     {

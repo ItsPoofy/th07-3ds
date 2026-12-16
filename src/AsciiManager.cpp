@@ -111,6 +111,10 @@ u32 AsciiManager::OnUpdate(AsciiManager *arg)
 
 u32 AsciiManager::OnDrawMenus(AsciiManager *arg)
 {
+    // The boss timer is queued with the other ASCII strings.
+    if (g_Supervisor.curState == SUPERVISOR_STATE_GAMEMANAGER &&
+        g_Supervisor.curState == g_Supervisor.wantedState)
+        Ctr::Hud::DrawBossBar(*static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice));
     arg->DrawStrings();
     arg->numStrings = 0;
     arg->pauseMenu.OnDraw();

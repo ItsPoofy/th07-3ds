@@ -29,6 +29,7 @@ struct Progress
     unsigned char visits[6][8], spells[141];
 };
 Progress progress{};
+bool unlocked;
 bool loaded;
 void ProgressFile(bool save)
 {
@@ -42,10 +43,15 @@ void ProgressFile(bool save)
         if (save)
         {
             fwrite(&progress, sizeof(progress), 1, file);
+            fputc(unlocked, file);
         }
         else if (!fread(&progress, sizeof(progress), 1, file))
         {
             progress = {};
+        }
+        else
+        {
+            unlocked = fgetc(file) == 1;
         }
         fclose(file);
     }
@@ -69,6 +75,19 @@ unsigned Checksum(const unsigned char *data, unsigned length)
     return ~crc;
 }
 } // namespace
+bool FullyUnlocked()
+{
+    ProgressFile(false);
+    return unlocked;
+}
+
+void UnlockAll()
+{
+    ProgressFile(false);
+    unlocked = true;
+    ProgressFile(true);
+}
+
 bool Known(int card)
 {
     if (card < 0)
@@ -76,12 +95,12 @@ bool Known(int card)
         return true;
     }
     ProgressFile(false);
-    return progress.spells[card] || g_GameManager.catk[card].numAttemptsPerShot[6];
+    return unlocked || progress.spells[card] || g_GameManager.catk[card].numAttemptsPerShot[6];
 }
 bool Visited(int level, int stage)
 {
     ProgressFile(false);
-    if (progress.visits[level][stage - 1])
+    if (unlocked || progress.visits[level][stage - 1])
     {
         return true;
     }

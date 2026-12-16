@@ -1,5 +1,6 @@
 """Build Japanese menu art with the TH06 supersampled label renderer."""
 from io import BytesIO
+import json
 from pathlib import Path
 from struct import pack
 import sys
@@ -57,6 +58,9 @@ def build(root, fonts, english=False):
     pop = ImageFont.truetype(str(fonts["pop"]), 63, layout_engine=ImageFont.Layout.BASIC)
     compact = ImageFont.truetype(str(fonts["pop"]), 48, layout_engine=ImageFont.Layout.BASIC)
     tiles = list(hud_tiles(archive, fonts, render_button, english))
+    version = json.loads((Path(__file__).resolve().parents[1] / "updates.json").read_text())["version"]
+    tiles.append(("version", render_button("Version " + version.removesuffix(".0"), compact, "#ffbbee")))
+    tiles.append(("Check for Updates", render_button("Check for Updates", pop, "#bbccff")))
     backdrop = Image.open(root.parent / "title-02.png")
     swish = Image.open(root.parent / "title-swish.png")
     tiles.append(("title-backdrop", backdrop.resize((320, 240), Image.Resampling.LANCZOS)))

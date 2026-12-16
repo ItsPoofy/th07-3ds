@@ -30,6 +30,21 @@ def surface(image):
     return struct.pack("<4sHH", b"GPU1", w, h) + tiled(padded)
 
 
+def spell_hud(textures, target):
+    """Pack only TH06's numbers, labels and outlines. TH07 supplies the backdrop."""
+    data = (textures / "boss-spell-hud.bin").read_bytes()
+    header = struct.pack("<4s6I", b"TXN2", 512, 512, 512, 512, 0, 0)
+    stride = 512 * 4
+    if not data.startswith(header) or len(data) != len(header) + 512 * stride:
+        raise ValueError("Unexpected boss HUD texture")
+    hud = data[len(header):]
+    # Copy whole eight-row blocks from the tiled texture.
+    atlas = bytearray(64 * stride)
+    for source, dest, rows in ((56, 0, 24), (96, 24, 16), (336, 40, 24)):
+        atlas[dest * stride:(dest + rows) * stride] = hud[source * stride:(source + rows) * stride]
+    target.write_bytes(atlas)
+
+
 def bundle_art(source, dest):
     dest.mkdir(parents=True, exist_ok=True)
     for name in ("title-wide", "phantasm-wide", "result-wide", "splash"):
@@ -44,6 +59,9 @@ def bundle_art(source, dest):
 
 def bundle_atlases(source, dest):
     dest.mkdir(exist_ok=True)
+    postgame = (source / "postgame.bin").read_bytes()
+    pixels = np.frombuffer(postgame, dtype="<u2", offset=5 * 24).reshape(256, 256)
+    (dest / "postgame.bin").write_bytes(postgame[:5 * 24] + tiled(pixels))
     for name, layers, dtype in (("records", 2, "<u2"), ("selection", 1, "<u2"), ("practice", 1, "<u2"), ("menu", 1, "<u4")):
         raw = (source / (name + ".bin")).read_bytes()
         size = layers * 512 * 1024 * np.dtype(dtype).itemsize

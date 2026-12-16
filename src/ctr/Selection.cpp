@@ -23,6 +23,14 @@ namespace Ctr::Selection
 namespace
 {
 constexpr float PromptTop = 1.f, PromptScale = .75f;
+constexpr float ChoiceCenter = 130.f;
+constexpr float CardCenter = 10.f + 47.f / 2;
+constexpr float CardSpacing = 49.f;
+
+constexpr float ChoiceTop(int index, int count)
+{
+    return ChoiceCenter - CardCenter + (index - (count - 1) * .5f) * CardSpacing;
+}
 enum Page
 {
     None,
@@ -88,6 +96,8 @@ Portrait Blend(int i)
 
 int StageCount()
 {
+    if (Training::FullyUnlocked())
+        return 6;
     const int count = g_GameManager.clrd[hero * 2 + shot].difficultyClearedWithoutRetries[level];
     return std::clamp(count, 1, 6);
 }
@@ -108,6 +118,8 @@ int ShotCenter()
 
 bool Available(int player, int weapon)
 {
+    if (Training::Custom() && Training::FullyUnlocked())
+        return true;
     if (level == 4)
     {
         return g_GameManager.HasReachedMaxClearsAnyDifficulty(player * 2 + weapon);
@@ -632,7 +644,7 @@ void DrawBottom(Renderer &renderer)
         PracticeArt::Image("prompt", x, PromptTop, mode, PromptScale);
         for (int i = 0; i < 2; ++i)
         {
-            PracticeArt::Image(i ? "mode1" : "mode0", x, 61 + 49 * i,
+            PracticeArt::Image(i ? "mode1" : "mode0", x, ChoiceTop(i, 2),
                                mode * (selectedMode == i ? 1 : .63f));
         }
     }
@@ -646,7 +658,7 @@ void DrawBottom(Renderer &renderer)
             for (int i = 0; i < count; ++i)
             {
                 const int id = i + (selected >= 4 ? 4 : 0);
-                const float y = 28 + (4 - count) * 24 + i * 49;
+                const float y = count == 4 ? 28 + i * CardSpacing : ChoiceTop(i, count);
                 if (Training::Custom() && !Training::DifficultyUnlocked(id))
                 {
                     PracticeArt::Image("lockedCard", x, y,
@@ -667,8 +679,8 @@ void DrawBottom(Renderer &renderer)
         drawLevels(level, difficultyX + sign * 320 * (1 - t), difficulty * t);
         if (Training::Custom())
         {
-            DrawCursor(difficultyX - 138, 130, 3.14159265f, difficulty);
-            DrawCursor(difficultyX + 138, 130, 0, difficulty);
+            DrawCursor(difficultyX - 138, ChoiceCenter, 3.14159265f, difficulty);
+            DrawCursor(difficultyX + 138, ChoiceCenter, 0, difficulty);
         }
     }
     if (characters > 0 && practice < 1)

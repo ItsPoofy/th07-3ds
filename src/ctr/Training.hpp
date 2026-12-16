@@ -42,6 +42,8 @@ struct Session
 };
 extern Session setup;
 extern bool running;
+bool FullyUnlocked();
+void UnlockAll();
 bool Known(int card);
 bool Visited(int level, int stage);
 int Card(int section);

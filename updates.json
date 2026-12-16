@@ -1,0 +1,20 @@
+{
+  "game": "th07",
+  "repository": "ItsPoofy/th07-3ds",
+  "version": "1.0.0",
+  "format": 9,
+  "title": "0x0",
+  "assets": [
+    "menu.bin",
+    "records.bin",
+    "selection.bin",
+    "practice.bin",
+    "postgame.bin",
+    "en/menu.bin",
+    "en/records.bin",
+    "en/selection.bin",
+    "en/practice.bin",
+    "en/postgame.bin",
+    "spell-hud.bin"
+  ]
+}

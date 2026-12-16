@@ -65,6 +65,7 @@ float PcGain(int hundredthsDb)
 void MusicVolume(int hundredthsDb = 0)
 {
     const float gain = PcGain(hundredthsDb) * (Ctr::settings.bgm / 10.f);
+    CtrSfx::SetMusicGain(gain);
     float left[12] = {gain, 0}, right[12] = {0, gain};
     ndspChnSetMix(0, left);
     ndspChnSetMix(1, right);
@@ -127,6 +128,8 @@ ZunResult SoundPlayer::InitializeSound()
     Ctr::Log("DSP ready");
     ready = true;
     ndspSetOutputMode(NDSP_OUTPUT_STEREO);
+    // The default cubic curve also changes loud solo music.
+    ndspSetClippingMode(NDSP_CLIP_NORMAL);
     std::fill_n(slots, 16, -1);
     triggered = 0;
     if (!CtrSfx::Initialize(Ctr::settings.sfx * 10))
@@ -190,6 +193,7 @@ static void ClearStream()
         ndspChnSetPaused(1, true);
         ndspChnWaveBufClear(0);
         ndspChnWaveBufClear(1);
+        CtrSfx::SetMusicGain(0);
         clearedAt = ndspGetFrameCount();
     }
     for (auto &slot : stream)

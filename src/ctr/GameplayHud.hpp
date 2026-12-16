@@ -1,6 +1,7 @@
 #pragma once
 #include <citro2d.h>
 
+struct GuiImpl;
 namespace Ctr
 {
 class Renderer;
@@ -20,6 +21,9 @@ void ResetBar();
 void UpdateBar();
 void DrawSides(Renderer &renderer);
 void DrawBottom();
+void LoadSpellHud();
+void FreeSpellHud();
+bool DrawModernSpell(const GuiImpl &gui);
 void DrawBossBar(Renderer &renderer);
 bool Initialize();
 void Shutdown();
