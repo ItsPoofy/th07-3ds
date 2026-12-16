@@ -42,8 +42,7 @@ u16 g_IsEighthFrameOfHeldInput;
 u16 g_NumOfFramesInputsWereHeld;
 Supervisor g_Supervisor;
 u32 g_FpsUpdateCounter;
-char g_ReplayFpsBuffer[256];
-char g_FpsCounterBuffer[256];
+static char g_FpsCounterBuffer[256];
 u32 g_NumFramesSinceLastTime;
 u64 g_PerformanceCounter;
 
@@ -369,9 +368,18 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
 
 u32 Supervisor::OnDraw(Supervisor *arg)
 {
-    (void)arg;
-
-    DrawFpsCounter(Ctr::settings.fps);
+    UpdateFps();
+    if (Ctr::settings.fps && !arg->isInEnding && g_FpsCounterBuffer[0])
+    {
+        ZunVec3 pos(512.f, 464.f, 0.f);
+        if (arg->curState == SUPERVISOR_STATE_GAMEMANAGER)
+        {
+            // The last 16px glyph extends two pixels past its 14px advance.
+            pos.x = 416.f - (14.f * strlen(g_FpsCounterBuffer) + 2.f);
+            pos.y = 448.f;
+        }
+        g_AsciiManager.AddString(&pos, g_FpsCounterBuffer);
+    }
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -615,10 +623,8 @@ ZunResult Supervisor::RegisterChain()
     return ZUN_SUCCESS;
 }
 
-void Supervisor::DrawFpsCounter(i32 param_1)
+void Supervisor::UpdateFps()
 {
-    ZunVec3 replayFpsCounterPos;
-    ZunVec3 fpsCounterPos;
     u64 curPerfCounter;
     f32 targetFps;
     u64 curTime;
@@ -648,7 +654,7 @@ void Supervisor::DrawFpsCounter(i32 param_1)
                 fps = (f32)g_NumFramesSinceLastTime / elapsedTimeInSecs;
                 g_NumFramesSinceLastTime = 0;
                 sprintf(g_FpsCounterBuffer, "%.02ffps", (f64)fps);
-                if (g_GameManager.notInMenu && param_1 != 0)
+                if (g_GameManager.notInMenu)
                 {
                     targetFps = 60.0f;
                     g_Supervisor.fpsAccumulator = g_Supervisor.fpsAccumulator + targetFps;
@@ -677,13 +683,9 @@ void Supervisor::DrawFpsCounter(i32 param_1)
                     {
                         g_Supervisor.curFps = fps + 0.5f;
                     }
-                    else
-                    {
-                        sprintf(g_ReplayFpsBuffer, "%2d", (i32)g_Supervisor.curFps);
-                    }
                 }
             }
-            goto LAB_00439350;
+            return;
         }
 
         if (g_PerformanceCounter == 0)
@@ -707,31 +709,6 @@ void Supervisor::DrawFpsCounter(i32 param_1)
                 g_Supervisor.CheckTiming();
             }
             goto MERGE;
-        }
-    }
-
-LAB_00439350:
-    if (!g_Supervisor.isInEnding && param_1 != 0)
-    {
-        fpsCounterPos.x = 512.0f;
-        fpsCounterPos.y = 464.0f;
-        fpsCounterPos.z = 0.0f;
-        g_AsciiManager.AddString(&fpsCounterPos, g_FpsCounterBuffer);
-        if (g_GameManager.replay && g_GameManager.notInMenu)
-        {
-            replayFpsCounterPos.x = 384.0f;
-            replayFpsCounterPos.y = 448.0f;
-            replayFpsCounterPos.z = 0.0f;
-            if (g_Supervisor.isFpsBad)
-            {
-                g_AsciiManager.color = 0xffff4040;
-            }
-            else
-            {
-                g_AsciiManager.color = 0xffffffd0;
-            }
-            g_AsciiManager.AddString(&replayFpsCounterPos, g_ReplayFpsBuffer);
-            g_AsciiManager.color = 0xffffffff;
         }
     }
 }

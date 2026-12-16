@@ -12,7 +12,6 @@
 #include <cstdio>
 #include <cstring>
 
-extern char g_FpsCounterBuffer[256];
 
 namespace Ctr::Hud
 {
@@ -708,12 +707,6 @@ static void DrawTopModeBottom(C2D_Image panel)
         snprintf(text, sizeof(text), "%d", int(g_GameManager.rank.rank));
         Figures(text, 57, 227, .75f);
     }
-    if (settings.fps)
-    {
-        const int length = int(strspn(g_FpsCounterBuffer, "0123456789."));
-        Figures(g_FpsCounterBuffer, 288 - length * 10.f, 219, .72f);
-        Image(HudImage("hud:fps"), 288, 214, .79f, .79f);
-    }
 }
 
 void DrawBottom()
@@ -787,12 +780,6 @@ void DrawBottom()
         Image(HudImage("hud:Rank"), 3, 215);
         snprintf(text, sizeof(text), "%d", int(g_GameManager.rank.rank));
         Figures(text, 57, 222, .75f);
-    }
-    if (settings.fps)
-    {
-        const int length = int(strspn(g_FpsCounterBuffer, "0123456789."));
-        Figures(g_FpsCounterBuffer, 285 - length * 9, 225, 9.f / 14);
-        Image(HudImage("hud:fps"), 280, 217);
     }
 }
 }

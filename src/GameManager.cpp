@@ -803,7 +803,7 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     Ctr::Training::Start();
     g_AsciiManager.InitializeVms();
     g_GameManager.slowModeSlowActive = 0;
-    Supervisor::DrawFpsCounter(0);
+    Supervisor::UpdateFps();
     Supervisor::DebugPrint("random seed %d %d\n", (u32)g_Rng.seed, g_Rng.GetGenCount());
     return ZUN_SUCCESS;
 }
