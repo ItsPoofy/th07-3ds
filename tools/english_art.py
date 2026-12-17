@@ -51,7 +51,10 @@ def practice_prompt():
     line = ImageOps.colorize(ink, "black", "white")
     line.putalpha(border)
     line = line.crop(border.getbbox())
-    line = line.resize((round(line.width * 32 / line.height), 32), FILTER)
+    # The four sl_text headers share a 50-pixel "Select" and a 26-pixel face.
+    prefix = mask_for("Select", font, 0)[1].getbbox()
+    width = round(line.width * 50 / (prefix[2] - prefix[0]))
+    line = line.resize((width, 32), FILTER)
     tile = Image.new("RGBA", (256, 48))
     tile.alpha_composite(line, ((256 - line.width) // 2, 8))
     glow = Image.new("RGBA", tile.size, "#75deec")
@@ -90,11 +93,11 @@ def practice(root, tiles):
         tiles[f"shot{i}"] = label(root, f"{shot}  {'AB'[i % 2]}", 20, 122, "red" if i % 2 else "ice")
     tiles["prompt"] = practice_prompt()
     stroke = Image.open(root / "title-preview/difficulty-textless.png").convert("RGBA")
-    for i, (name, desc, note) in enumerate((
-        ("Regular", "Practice a complete stage.", "Scores recorded"),
-        ("Custom", "Practice a specific section or attack.", "Scores not recorded"),
+    for i, (name, mode, desc, note) in enumerate((
+        ("Journey", "Regular Practice", "Practice a complete stage.", "Scores recorded"),
+        ("Focus", "Custom Practice", "Practice a specific section or attack.", "Scores not recorded"),
     )):
-        title, description, card = selection_art.difficulty_art(root, stroke, i, name, "Practice", desc, practice=True)
+        title, description, card = selection_art.difficulty_art(root, stroke, i, name, mode, desc, practice=True)
         tiles[f"title{i}"] = title
         tiles[f"desc{i}"] = description
         tiles[f"mode{i}"] = card

@@ -3,6 +3,9 @@
 #include "MusicScreen.hpp"
 #include "AssetRoot.hpp"
 #include "Display.hpp"
+#include "Diagnostics.hpp"
+#include <touhou_ctr/ScreenTarget.hpp>
+#include <touhou_ctr/TiledTexture.hpp>
 #include "AnmManager.hpp"
 #include "Renderer.hpp"
 #include "FocusEffect.hpp"
@@ -16,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <sys/stat.h>
@@ -23,7 +27,9 @@
 
 extern "C"
 {
-    u32 __ctru_heap_size = 30 * 1024 * 1024;
+    // libctru gives the remaining application memory to the linear heap.
+    // Leave room for title surfaces, selection, records and Music Room textures.
+    u32 __ctru_heap_size = 20 * 1024 * 1024;
     u32 __ctru_linear_heap_size = 0;
     u32 __stacksize__ = 512 * 1024;
 }
@@ -33,7 +39,8 @@ namespace Ctr
 namespace
 {
 C3D_RenderTarget *top, *bottom;
-C3D_Tex sheet{};
+C3D_Tex sheet{}, hudTile{};
+bool opaqueHudTile = false;
 C3D_Tex loading{}, bars{};
 constexpr int titleFadeFrames = 70;
 int titleFadeRemaining;
@@ -46,12 +53,16 @@ C3D_Tex menuBackground{};
 Tile tiles[176];
 Tex3DS_SubTexture regions[std::size(tiles)];
 u32 tileCount;
+// The Diagnostics page labels, shared by both languages.
+C3D_Tex diagnosticsSheet{};
+Tile diagnosticsTiles[16];
+u32 diagnosticsTileCount;
 bool active = false;
 constexpr int fadeFrames = MenuFrames / 2;
 int fadeOutRemaining = 0;
 int fadeInRemaining = 0;
 
-void Draw(C3D_Tex &tex, int x, int y, int w, int h, float left, float topY, float scale, const C2D_ImageTint *tint = nullptr)
+void Draw(C3D_Tex &tex, int x, int y, int w, int h, float left, float topY, float scale, TouhouCtr::Tint tint = {})
 {
     Tex3DS_SubTexture crop{u16(w),
                            u16(h),
@@ -59,18 +70,10 @@ void Draw(C3D_Tex &tex, int x, int y, int w, int h, float left, float topY, floa
                            1.f - float(y) / tex.height,
                            float(x + w) / tex.width,
                            1.f - float(y + h) / tex.height};
-    C2D_DrawImageAt({&tex, &crop}, left, topY, 0, tint, scale, scale);
+    ScreenBatch::Blit({&tex, &crop}, left, topY, tint, scale, scale);
 }
 } // namespace
 
-void Log(const char *message)
-{
-    if (auto *file = fopen("startup.txt", "a"))
-    {
-        fprintf(file, "%s\n", message);
-        fclose(file);
-    }
-}
 bool Initialize(const char *launchPath)
 {
     mkdir("sdmc:/3ds", 0777);
@@ -79,17 +82,21 @@ bool Initialize(const char *launchPath)
     {
         return false;
     }
-    const Bunbunmaru::MenuRenderer menu{
-        [](float x, float y, bool selected, unsigned opacity) {
-            Label("Check for Updates", x, y, selected, false, 0, opacity);
-        },
-        [](const char *, float slide, unsigned opacity) {
-            Label("version", 310 + slide, 217, false, false, 2, opacity);
-        }};
+    Diagnostics::Initialize();
+    std::atexit(Diagnostics::Shutdown);
+    auto menu = Bunbunmaru::MenuRenderer::ForScreen<ScreenBatch>();
+    menu.updateLabel = [](float x, float y, bool selected, unsigned opacity) {
+        Label("Check for Updates", x, y, selected, false, 0, opacity);
+    };
+    menu.version = [](const char *, float slide, unsigned opacity) {
+        Label("version", 310 + slide, 217, false, false, 2, opacity);
+    };
     if (!Bunbunmaru::Initialize(launchPath, menu))
         return false;
     mkdir("replay", 0777);
-    Log("TH07 SDL3 startup");
+    TouhouCtr::Log::Startup("TH07 SDL3 startup: heap %lu KiB, linear heap %lu KiB",
+                              static_cast<unsigned long>(__ctru_heap_size / 1024),
+                              static_cast<unsigned long>(__ctru_linear_heap_size / 1024));
     // SDL mounts the embedded RomFS before calling main on 3DS.
     FILE *f = fopen(TH07_ASSET_ROOT "asset-version.txt", "rb");
     char assetVersion[32]{};
@@ -101,7 +108,7 @@ bool Initialize(const char *launchPath)
     if (!records || versionBytes != sizeof(expectedVersion) - 1 ||
         std::memcmp(assetVersion, expectedVersion, sizeof(expectedVersion) - 1))
     {
-        Log("Assets are missing or outdated");
+        TouhouCtr::Log::Error("Assets are missing or outdated");
         gfxInitDefault();
         consoleInit(GFX_BOTTOM, nullptr);
         printf("Touhou 7 for the 3DS\n\nAssets are missing or outdated.\n\nRun TH07 Asset Converter on your PC.\nCopy "
@@ -121,8 +128,10 @@ bool Initialize(const char *launchPath)
 }
 bool Poll()
 {
-    if (Bunbunmaru::ExitRequested() || !aptMainLoop())
+    const bool updateExit = Bunbunmaru::ExitRequested();
+    if (updateExit || !aptMainLoop())
     {
+        TouhouCtr::Log::Startup("%s requested exit", updateExit ? "Updater" : "APT");
         return false;
     }
     hidScanInput();
@@ -132,6 +141,84 @@ bool Poll()
     }
     return true;
 }
+// Older asset folders have no diagnostics.bin. The page then shows values only.
+static void LoadDiagnosticsArt()
+{
+    diagnosticsTileCount = 0;
+    std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_ASSET_ROOT "diagnostics.bin", "rb"), fclose);
+    u32 count = 0;
+    if (!file || fread(&count, 4, 1, file.get()) != 1 || count > std::size(diagnosticsTiles) ||
+        fread(diagnosticsTiles, sizeof(Tile), count, file.get()) != count)
+        return;
+    if ((!diagnosticsSheet.data && !C3D_TexInit(&diagnosticsSheet, 512, 256, GPU_RGBA8)) ||
+        fread(diagnosticsSheet.data, diagnosticsSheet.size, 1, file.get()) != 1)
+    {
+        TouhouCtr::Log::Error("Failed to load diagnostics.bin");
+        return;
+    }
+    C3D_TexFlush(&diagnosticsSheet);
+    C3D_TexSetFilter(&diagnosticsSheet, GPU_LINEAR, GPU_LINEAR);
+    diagnosticsTileCount = count;
+}
+// Most callers pass string literals, so a key's address usually finds its
+// earlier result. A reused buffer keeps one entry, updated when its name changes.
+// Zero marks an empty slot. Store the tile index plus one.
+static u8 tileIndex[512];
+static_assert(std::size(tiles) <= 255 && std::size(tiles) < std::size(tileIndex));
+
+static unsigned TileSlot(const char *key)
+{
+    unsigned hash = 5381;
+    for (const unsigned char *c = reinterpret_cast<const unsigned char *>(key); *c; ++c)
+        hash = hash * 33 + *c;
+    unsigned slot = hash % std::size(tileIndex);
+    while (tileIndex[slot] && strcmp(tiles[tileIndex[slot] - 1].name, key))
+        slot = (slot + 1) % std::size(tileIndex);
+    return slot;
+}
+
+static const Tile *FindTile(const char *key)
+{
+    const unsigned entry = tileIndex[TileSlot(key)];
+    return entry ? &tiles[entry - 1] : nullptr;
+}
+
+C3D_Tex *HudPattern()
+{
+    return hudTile.data ? &hudTile : nullptr;
+}
+
+static void LoadHudTile()
+{
+    opaqueHudTile = false;
+    // Repeat just the panel's 32x32 pattern, never the surrounding atlas.
+    const auto panel = HudImage("panel");
+    if (!panel.subtex || panel.subtex->width < 32 || panel.subtex->height < 256 ||
+        panel.subtex->left > 1.f - 32.f / sheet.width || panel.subtex->top < 256.f / sheet.height)
+    {
+        if (hudTile.data)
+        {
+            C3D_TexDelete(&hudTile);
+            hudTile = {};
+        }
+        return;
+    }
+    if (!hudTile.data && !C3D_TexInit(&hudTile, 32, 32, GPU_RGBA8))
+        return;
+    const unsigned x0 = panel.subtex->left * sheet.width;
+    const unsigned y0 = (1 - panel.subtex->top) * sheet.height + 224;
+    const auto *src = static_cast<const u32 *>(sheet.data);
+    auto *dst = static_cast<u32 *>(hudTile.data);
+    for (unsigned y = 0; y < 32; ++y)
+        for (unsigned x = 0; x < 32; ++x)
+            dst[TouhouCtr::TexelOffset(x, y, 32)] =
+                src[TouhouCtr::TexelOffset(x0 + x, y0 + y, sheet.width)];
+    opaqueHudTile = std::all_of(dst, dst + 32 * 32, [](u32 pixel) { return (pixel & 255) == 255; });
+    C3D_TexSetWrap(&hudTile, GPU_REPEAT, GPU_REPEAT);
+    C3D_TexSetFilter(&hudTile, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexFlush(&hudTile);
+}
+
 bool LoadMenuArt()
 {
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_LOCALIZED("menu.bin"), "rb"), fclose);
@@ -144,7 +231,9 @@ bool LoadMenuArt()
     {
         return false;
     }
+    memset(tileIndex, 0, sizeof(tileIndex));
     C3D_TexFlush(&sheet);
+    C3D_TexSetFilter(&sheet, GPU_LINEAR, GPU_LINEAR);
     file.reset(fopen(TH07_LOCALIZED("original-bars.bin"), "rb"));
     if (!file || fread(bars.data, bars.size, 1, file.get()) != 1)
         return false;
@@ -152,27 +241,29 @@ bool LoadMenuArt()
     for (unsigned i = 0; i < tileCount; ++i)
     {
         const auto &t = tiles[i];
+        if (!memchr(t.name, 0, sizeof(t.name)))
+            return false;
+        auto &entry = tileIndex[TileSlot(t.name)];
+        if (!entry)
+            entry = i + 1;
         regions[i] = {t.w, t.h, t.x / 1024.f, 1 - t.y / 512.f,
                       (t.x + t.w) / 1024.f, 1 - (t.y + t.h) / 512.f};
     }
+    LoadHudTile();
     return true;
 }
 bool InitDisplay()
 {
-    // Score and Statistics share the draw buffer during their crossfade.
-    if (!C2D_Init(832))
-    {
-        return false;
-    }
     active = true;
-    top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
-    bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+    top = TouhouCtr::CreateScreenTarget(GFX_TOP);
+    bottom = TouhouCtr::CreateScreenTarget(GFX_BOTTOM);
     if (!top || !bottom || !C3D_TexInit(&sheet, 1024, 512, GPU_RGBA8))
     {
         return false;
     }
     if (!C3D_TexInit(&bars, 256, 256, GPU_RGBA8) || !LoadMenuArt())
         return false;
+    LoadDiagnosticsArt();
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_ASSET_ROOT "menu-background.bin", "rb"), fclose);
     if (!file || !C3D_TexInit(&menuBackground, 512, 256, GPU_RGBA8) ||
         fread(menuBackground.data, menuBackground.size, 1, file.get()) != 1)
@@ -188,42 +279,41 @@ bool InitDisplay()
         return false;
     }
     C3D_TexFlush(&loading);
+    Hud::BuildDigitRegions();
     return FocusEffect::Initialize() && Hud::Initialize();
 }
-C2D_Image HudImage(const char *key)
+TouhouCtr::ScreenImage HudImage(const char *key)
 {
-    for (unsigned i = 0; i < tileCount; ++i)
-    {
-        if (!strcmp(tiles[i].name, key))
-        {
-            return {&sheet, &regions[i]};
-        }
-    }
+    if (const auto *tile = FindTile(key))
+        return {&sheet, &regions[tile - tiles]};
     return {};
 }
 
 void Label(const char *key, int x, int y, bool selected, bool dim, int anchor, unsigned opacity)
 {
-    for (unsigned i = 0; i < tileCount; i++)
-    {
-        auto &t = tiles[i];
-        if (strcmp(t.name, key))
+    const Tile *found = FindTile(key);
+    C3D_Tex *texture = &sheet;
+    for (unsigned i = 0; i < diagnosticsTileCount && !found; i++)
+        if (!strcmp(diagnosticsTiles[i].name, key))
         {
-            continue;
+            found = &diagnosticsTiles[i];
+            texture = &diagnosticsSheet;
         }
+    if (found)
+    {
+        const auto &t = *found;
+        const float width = texture->width, height = texture->height;
         Tex3DS_SubTexture sub{
-            t.w, t.h, t.x / 1024.f, 1 - t.y / 512.f, (t.x + t.w) / 1024.f, 1 - (t.y + t.h) / 512.f};
-        C2D_ImageTint tint;
-        u32 color = C2D_Color32(255, 255, 255, opacity);
+            t.w, t.h, t.x / width, 1 - t.y / height, (t.x + t.w) / width, 1 - (t.y + t.h) / height};
+        u32 color = TouhouCtr::Rgba(255, 255, 255, opacity);
         if (dim)
         {
-            color = C2D_Color32(125, 125, 125, opacity);
+            color = TouhouCtr::Rgba(125, 125, 125, opacity);
         }
         else if (selected && g_Supervisor.curState != SUPERVISOR_STATE_MAINMENU)
         {
-            color = C2D_Color32(255, 242, 142, opacity);
+            color = TouhouCtr::Rgba(255, 242, 142, opacity);
         }
-        C2D_PlainImageTint(&tint, color, 1);
         if (anchor == 1)
         {
             x -= t.w / 2;
@@ -238,8 +328,7 @@ void Label(const char *key, int x, int y, bool selected, bool dim, int anchor, u
         }
         const int topY = g_Supervisor.curState == SUPERVISOR_STATE_MAINMENU ? y - 5
                                                                             : y + (22 - int(t.h)) / 2;
-        C2D_DrawImageAt({&sheet, &sub}, x, topY, 0, &tint);
-        return;
+        ScreenBatch::Image({texture, &sub}, x, topY, color, 1, 1);
     }
 }
 void Number(int value, int right, int y, bool selected, unsigned opacity)
@@ -260,6 +349,11 @@ void ShutdownDisplay()
     }
     Bunbunmaru::Shutdown();
     Hud::Shutdown();
+    if (hudTile.data)
+    {
+        C3D_TexDelete(&hudTile);
+        hudTile = {};
+    }
     if (menuBackground.data)
         C3D_TexDelete(&menuBackground);
     if (bars.data)
@@ -273,6 +367,10 @@ void ShutdownDisplay()
     {
         C3D_TexDelete(&sheet);
     }
+    if (diagnosticsSheet.data)
+        C3D_TexDelete(&diagnosticsSheet);
+    diagnosticsSheet = {};
+    diagnosticsTileCount = 0;
     if (top)
     {
         C3D_RenderTargetDelete(top);
@@ -281,7 +379,6 @@ void ShutdownDisplay()
     {
         C3D_RenderTargetDelete(bottom);
     }
-    C2D_Fini();
     active = false;
 }
 static void Decorations(float x, float y, float scale)
@@ -295,21 +392,27 @@ static void Decorations(float x, float y, float scale)
 }
 static void Blend(bool alpha)
 {
-    C2D_Flush();
+    Ctr::ScreenBatch::Flush();
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, alpha ? GPU_SRC_ALPHA : GPU_ONE,
                    alpha ? GPU_ONE_MINUS_SRC_ALPHA : GPU_ZERO, GPU_ONE, GPU_ZERO);
 }
 static bool OverlayScreens(u32 color)
 {
-    C2D_SceneBegin(top);
+    Ctr::ScreenBatch::Begin(top);
     Blend(true);
-    const bool upper = C2D_DrawRectSolid(0, 0, 0, 400, 240, color);
-    C2D_Flush();
-    C2D_SceneBegin(bottom);
+    const bool upper = ScreenBatch::Solid(0, 0, 0, 400, 240, color);
+    Ctr::ScreenBatch::Flush();
+    Ctr::ScreenBatch::Begin(bottom);
     Blend(true);
-    const bool lower = C2D_DrawRectSolid(0, 0, 0, 320, 240, color);
-    C2D_Flush();
+    const bool lower = ScreenBatch::Solid(0, 0, 0, 320, 240, color);
+    Ctr::ScreenBatch::Flush();
     return upper && lower;
+}
+
+bool TitleFlashPending()
+{
+    return titleFadeRemaining == titleFadeFrames &&
+           g_Supervisor.curState == SUPERVISOR_STATE_MAINMENU;
 }
 
 void BeginTitleFade()
@@ -317,22 +420,41 @@ void BeginTitleFade()
     // The startup flash owns both displays until the title starts fading in.
     fadeInRemaining = fadeOutRemaining = 0;
     titleFadeRemaining = titleFadeFrames;
+    TouhouCtr::Log::Startup("Title fade started");
 }
 
 void DrawCursor(float x, float y, float angle, float alpha)
 {
     Tex3DS_SubTexture sub{16, 16, 80.f / 256, .25f, 96.f / 256, 48.f / 256};
-    C2D_ImageTint tint;
-    C2D_AlphaImageTint(&tint, alpha);
-    C2D_DrawImageAtRotated({&bars, &sub}, x, y, 0, angle, &tint, .75f, .75f);
+    const TouhouCtr::Tint tint = TouhouCtr::Tint::Opacity(alpha);
+    Ctr::ScreenBatch::Rotated({&bars, &sub}, x, y, angle, tint.color, .75f, .75f);
 }
 
 static void DrawOriginalBars()
 {
-    Draw(bars, 0, 0, 40, 240, 0, 0, 1);
-    Draw(bars, 40, 0, 40, 240, 360, 0, 1);
     const int stage = std::clamp(int(g_GameManager.currentStage) - 1, 0, 7);
     const int rank = std::clamp(int(g_GameManager.difficulty), 0, 5);
+    // Both language packs use the same 256 x 256 atlas layout.
+    static Vertex vertices[16];
+    static int lastStage = -1, lastRank = -1;
+    if (stage != lastStage || rank != lastRank)
+    {
+        const auto tile = [](int index, int u, int v, int w, int h, int x, int y) {
+            TouhouCtr::WriteRectangle(vertices + index * 4, x, x + w, y, y + h, 0,
+                                      u / 256.f, 1.f - v / 256.f, (u + w) / 256.f,
+                                      1.f - (v + h) / 256.f, 0xffffffff);
+        };
+        tile(0, 0, 0, 40, 240, 0, 0);
+        tile(1, 40, 0, 40, 240, 360, 0);
+        tile(2, 80 + stage * 20, 0, 20, 96, 370, 20);
+        tile(3, 80 + rank * 20, 96, 20, 96, 370, 124);
+        lastStage = stage;
+        lastRank = rank;
+    }
+    if (ScreenBatch::CachedQuads(bars, vertices))
+        return;
+    Draw(bars, 0, 0, 40, 240, 0, 0, 1);
+    Draw(bars, 40, 0, 40, 240, 360, 0, 1);
     Draw(bars, 80 + stage * 20, 0, 20, 96, 370, 20, 1);
     Draw(bars, 80 + rank * 20, 96, 20, 96, 370, 124, 1);
 }
@@ -354,6 +476,9 @@ bool FadePendingScene()
     // then, wantedState still identifies the last complete pair of screens.
     const int from = g_Supervisor.wantedState;
     const int to = g_Supervisor.curState;
+    if (from == SUPERVISOR_STATE_GAMEMANAGER &&
+        (to == SUPERVISOR_STATE_NEXT_STAGE || to == SUPERVISOR_STATE_NEXT_STAGE_USELESS))
+        return false;
     if (Records::WaitingForPanel())
         return false;
     if (!fadeOutRemaining)
@@ -372,25 +497,29 @@ bool FadePendingScene()
 
 static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
 {
+    TouhouCtr::Profiler::SectionScope topTiming(Diagnostics::Section::ComposeTop);
     const bool game = g_Supervisor.curState == SUPERVISOR_STATE_GAMEMANAGER;
     static bool loggedTitle = false;
     if (!loggedTitle && g_Supervisor.curState == SUPERVISOR_STATE_MAINMENU)
     {
-        Log("Title screen ready");
+        TouhouCtr::Log::Startup("Title screen ready, linear free %lu KiB",
+                                 static_cast<unsigned long>(linearSpaceFree() / 1024));
         loggedTitle = true;
     }
-    C2D_Prepare();
-    C2D_TargetClear(top, 0xff000000);
-    C2D_TargetClear(bottom, 0xff000000);
-    C2D_SetTintMode(C2D_TintMult);
-    C2D_SceneBegin(top);
+    Ctr::ScreenBatch::Flush();
+    TouhouCtr::ClearTarget(top, 0xff000000);
+    // The gameplay panel overwrites the entire depthless lower screen.
+    // Retain the clear for translucent replacements and the atlas fallback.
+    if (!game || Records::Active() || !opaqueHudTile || !hudTile.data)
+        TouhouCtr::ClearTarget(bottom, 0xff000000);
+    Ctr::ScreenBatch::Begin(top);
     if (g_Supervisor.curState == SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME &&
         Records::ShowingPostGame())
     {
         Blend(true);
         Records::DrawPostGame(true);
-        C2D_Flush();
-        C2D_SceneBegin(bottom);
+        Ctr::ScreenBatch::Flush();
+        Ctr::ScreenBatch::Begin(bottom);
         Records::DrawPostGame(false);
         return;
     }
@@ -403,8 +532,8 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
         }
         Blend(true);
         Records::DrawTop();
-        C2D_Flush();
-        C2D_SceneBegin(bottom);
+        Ctr::ScreenBatch::Flush();
+        Ctr::ScreenBatch::Begin(bottom);
         if (Records::ShowingTitle())
             DrawTitleUnderlay(Records::IsReplay());
         Records::DrawBottom();
@@ -451,8 +580,9 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
         const int w = pixel(384), h = pixel(448);
         // OG uses the playfield opening in the PC frame, leaving room for its right HUD.
         Draw(scene, pixel(32), scene.height - pixel(16) - h, w, h, std::round(left), offset, 1);
+        Ctr::ScreenBatch::Flush();
         // The UI layer already contains alpha-weighted RGB.
-        C2D_Flush();
+        Ctr::ScreenBatch::Flush();
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA,
                        GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
         if (full)
@@ -460,11 +590,15 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
         else
             Draw(scene, Renderer::UiLeft + 32, margin + 16, 384, 448, left, offset, scale);
     }
+    topTiming.Stop();
+    TouhouCtr::Profiler::SectionScope hudTiming(Diagnostics::Section::ComposeTopHud);
     Blend(true);
     if (game)
     {
         if (full)
+        {
             DrawOriginalBars();
+        }
         Decorations(left, offset, scale);
         if (settings.mode != Original)
         {
@@ -475,8 +609,10 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
     const bool musicRoom = g_Supervisor.curState == SUPERVISOR_STATE_MUSICROOM;
     if (musicRoom)
         MusicScreen::DrawTop();
-    C2D_Flush();
-    C2D_SceneBegin(bottom);
+    Ctr::ScreenBatch::Flush();
+    hudTiming.Stop();
+    TouhouCtr::Profiler::SectionScope bottomTiming(Diagnostics::Section::ComposeBottom);
+    Ctr::ScreenBatch::Begin(bottom);
     if (g_Supervisor.curState == SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME &&
         Records::DrawPostGameBackdrop())
         return;
@@ -493,14 +629,13 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
         Selection::DrawBottom(renderer);
         if (const float opacity = Selection::TitleOpacity(); opacity > 0)
         {
-            C2D_ImageTint tint;
-            C2D_AlphaImageTint(&tint, opacity);
-            C2D_DrawImageAt(HudImage("title-backdrop"), 0, 0, 0, &tint);
+            const TouhouCtr::Tint tint = TouhouCtr::Tint::Opacity(opacity);
+            Ctr::ScreenBatch::Blit(HudImage("title-backdrop"), 0, 0, tint);
             if (auto *title = renderer.PortraitTexture(g_AnmManager->surfaceTextures[0]))
             {
-                C2D_Flush();
-                C2D_SceneBegin(top);
-                Draw(*title, 0, 0, 800, 480, 0, 0, .5f, &tint);
+                Ctr::ScreenBatch::Flush();
+                Ctr::ScreenBatch::Begin(top);
+                Draw(*title, 0, 0, 800, 480, 0, 0, .5f, tint);
             }
         }
         return;
@@ -532,23 +667,24 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
 
 void Compose(C3D_Tex &scene, Renderer &renderer)
 {
-    if (titleFadeRemaining == titleFadeFrames &&
-        g_Supervisor.curState == SUPERVISOR_STATE_MAINMENU)
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_TexBind(0, nullptr);
+    Blend(true);
+    if (TitleFlashPending())
     {
-        // Present the same opaque white frame before drawing either title layer.
-        C2D_Prepare();
-        C2D_TargetClear(top, 0xffffffff);
-        C2D_TargetClear(bottom, 0xffffffff);
-        C2D_SceneBegin(top);
-        C2D_SceneBegin(bottom);
-        --titleFadeRemaining;
-        return;
+        // Draw both targets explicitly, as on the subsequent fade frames.
+        if (OverlayScreens(0xffffffff))
+        {
+            --titleFadeRemaining;
+            return;
+        }
+        TouhouCtr::Log::Error("Title flash submission failed");
+        titleFadeRemaining = 0;
     }
     if (fadeOutRemaining)
     {
-        C2D_Prepare();
         // Each overlay darkens the retained targets by one equal brightness step.
-        OverlayScreens(C2D_Color32(0, 0, 0, 255 / fadeOutRemaining));
+        OverlayScreens(TouhouCtr::Rgba(0, 0, 0, 255 / fadeOutRemaining));
         if (--fadeOutRemaining == 0)
         {
             fadeInRemaining = fadeFrames;
@@ -561,18 +697,18 @@ void Compose(C3D_Tex &scene, Renderer &renderer)
     if (titleFadeRemaining)
     {
         const int alpha = 255 * titleFadeRemaining-- / titleFadeFrames;
-        if (!OverlayScreens(C2D_Color32(255, 255, 255, alpha)))
+        if (!OverlayScreens(TouhouCtr::Rgba(255, 255, 255, alpha)))
         {
-            Log("Title fade overlay submission failed");
+            TouhouCtr::Log::Error("Title fade overlay submission failed");
             titleFadeRemaining = 0;
         }
         else if (!titleFadeRemaining)
-            Log("Title fade submitted on both screens");
+            TouhouCtr::Log::Startup("Title fade submitted on both screens");
     }
     if (fadeInRemaining)
     {
-        C2D_Flush();
-        OverlayScreens(C2D_Color32(0, 0, 0, 255 * fadeInRemaining / fadeFrames));
+        Ctr::ScreenBatch::Flush();
+        OverlayScreens(TouhouCtr::Rgba(0, 0, 0, 255 * fadeInRemaining / fadeFrames));
         --fadeInRemaining;
     }
 }

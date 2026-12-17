@@ -1,3 +1,4 @@
+#include "Renderer.hpp"
 #include "AnmManager.hpp"
 #include "Controller.hpp"
 #include "Display.hpp"
@@ -13,7 +14,7 @@
 #include "Training.hpp"
 #include <algorithm>
 #include <array>
-#include <citro2d.h>
+#include <touhou_ctr/ScreenTypes.hpp>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -805,7 +806,7 @@ void DrawSummary(float progress)
     using PracticeArt::Text;
     const float x = 272 + 400 * (1 - progress);
     const int alpha = int(255 * progress);
-    const u32 white = C2D_Color32(255, 255, 255, alpha), gold = C2D_Color32(255, 255, 128, alpha);
+    const u32 white = TouhouCtr::Rgba(255, 255, 255, alpha), gold = TouhouCtr::Rgba(255, 255, 128, alpha);
     const int preview = screen == List && FieldAt(parent) == Detail && SectionTarget()
                             ? choices[cursor]
                             : setup.section;
@@ -854,10 +855,10 @@ u32 RowColor(bool selected, bool enabled, unsigned alpha)
 {
     if (!enabled)
     {
-        return C2D_Color32(125, 125, 125, alpha * 128 / 255);
+        return TouhouCtr::Rgba(125, 125, 125, alpha * 128 / 255);
     }
-    return selected ? C2D_Color32(255, 255, 128, alpha)
-                    : C2D_Color32(255, 255, 255, alpha * 128 / 255);
+    return selected ? TouhouCtr::Rgba(255, 255, 128, alpha)
+                    : TouhouCtr::Rgba(255, 255, 255, alpha * 128 / 255);
 }
 Row BuildRow(int i)
 {
@@ -907,9 +908,9 @@ void DrawPanel(const Panel &p, float slide, float opacity)
         return;
     }
     const unsigned alpha = unsigned(opacity * 255);
-    Text(p.heading, 160 + slide, HeadingY, 300, 0, C2D_Color32(255, 255, 255, alpha));
-    const auto divider = C2D_Color32(94, 51, 45, alpha);
-    C2D_DrawLine(28 + slide, DividerY, divider, 292 + slide, DividerY, divider, 1, 0);
+    Text(p.heading, 160 + slide, HeadingY, 300, 0, TouhouCtr::Rgba(255, 255, 255, alpha));
+    const auto divider = TouhouCtr::Rgba(94, 51, 45, alpha);
+    Ctr::ScreenBatch::Solid(28 + slide, (DividerY) - .5f, 0, 264, 1, divider);
     int count = p.rows.size();
     for (int i = p.first; i < std::min(count, p.first + VisibleRows); ++i)
     {
@@ -920,7 +921,7 @@ void DrawPanel(const Panel &p, float slide, float opacity)
         if (p.centeredLast && i == count - 1)
         {
             const float top = RowsTop + std::min(count - 1, VisibleRows) * RowSpacing + 6;
-            C2D_DrawLine(28 + slide, top - 4, divider, 292 + slide, top - 4, divider, 1, 0);
+            Ctr::ScreenBatch::Solid(28 + slide, (top - 4) - .5f, 0, 264, 1, divider);
             Text(row.label, 160 + slide, top - (selected ? 1 : 0), 280, 0, color);
             continue;
         }

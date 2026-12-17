@@ -215,6 +215,12 @@ struct AnmVm
             u32 skipTransform : 1;
             u32 useColor2 : 1;
             u32 prevUseColor2 : 1;
+            // Script motion stays enabled until Initialize. An interrupt can
+            // restart any of these channels while a sprite is stopped.
+            u32 rotates : 1;
+            u32 grows : 1;
+            u32 scrolls : 1;
+            u32 activeInterpolations : 5;
         };
     };
     i16 autoRotate;
@@ -244,7 +250,18 @@ struct AnmVm
     ZunTimer waitTimer;
     ZunTimer interpStartTimes[5];
     u8 easeModes[5];
-    // pad 3
+
+    // Some effects copy a complete fractional timer, others assign a frame count.
+    void SetInterpolationEnd(unsigned channel, const auto &duration)
+    {
+        interpEndTimes[channel] = duration;
+        const unsigned bit = 1u << channel;
+        if (interpEndTimes[channel].GetCurrent() > 0)
+            activeInterpolations |= bit;
+        else
+            activeInterpolations &= ~bit;
+    }
+
     i32 intVars1[4];
     f32 floatVars[4];
     i32 intVars2[2];

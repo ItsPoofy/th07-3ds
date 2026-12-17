@@ -1,4 +1,5 @@
 #include "ctr/Training.hpp"
+#include "ctr/Diagnostics.hpp"
 #include "EnemyManager.hpp"
 
 #include "AnmIdx.hpp"
@@ -72,42 +73,36 @@ EnemyEclContext::EnemyEclContext()
 Enemy *EnemyManager::SpawnEnemy(i32 eclSubId, ZunVec3 *pos, i32 life, i32 itemDrop, i32 score,
                                 u8 mirror)
 {
-    Enemy *enemy;
-    i32 i;
+    // Enemy scripts expect the lowest free index and a sentinel on exhaustion.
+    const unsigned index = occupied.NextFree(0);
+    Enemy *enemy = &enemies[index];
+    if (index == MAX_ENEMIES)
+        return enemy;
 
-    enemy = this->enemies;
-    for (i = 0; i < MAX_ENEMIES; i++, enemy++)
+    occupied.Include(index);
+    liveSlots.Include(index);
+    *enemy = this->enemyTemplate;
+    enemy->mirror = mirror;
+    if (life >= 0)
     {
-        if (enemy->active)
+        enemy->life = life;
+    }
+    enemy->prevRenderPos = enemy->pos = *pos;
+    g_EclManager.CallEclSub(&enemy->currentContext, eclSubId);
+    if (g_EclManager.RunEcl(enemy) == ZUN_ERROR)
+    {
+        ReleaseEnemy(index);
+    }
+    else
+    {
+        enemy->UpdatePrev();
+        enemy->color.color = enemy->primaryVm.color.color;
+        enemy->itemDrop = (i8)itemDrop;
+        if (score >= 0)
         {
-            continue;
+            enemy->score = score;
         }
-
-        this->liveSlots.Include(i);
-        *enemy = this->enemyTemplate;
-        enemy->mirror = mirror;
-        if (life >= 0)
-        {
-            enemy->life = life;
-        }
-        enemy->prevRenderPos = enemy->pos = *pos;
-        g_EclManager.CallEclSub(&enemy->currentContext, eclSubId);
-        if (g_EclManager.RunEcl(enemy) == ZUN_ERROR)
-        {
-            enemy->active = 0;
-        }
-        else
-        {
-            enemy->UpdatePrev();
-            enemy->color.color = enemy->primaryVm.color.color;
-            enemy->itemDrop = (i8)itemDrop;
-            if (score >= 0)
-            {
-                enemy->score = score;
-            }
-            enemy->maxLife = enemy->life;
-        }
-        break;
+        enemy->maxLife = enemy->life;
     }
     return enemy;
 }
@@ -115,46 +110,40 @@ Enemy *EnemyManager::SpawnEnemy(i32 eclSubId, ZunVec3 *pos, i32 life, i32 itemDr
 Enemy *EnemyManager::SpawnEnemyEx(i32 eclSubId, ZunVec3 *pos, i32 life, i32 itemDrop, i32 score,
                                   EclContextArgs *args)
 {
-    Enemy *enemy;
-    i32 i;
+    // Enemy scripts expect the lowest free index and a sentinel on exhaustion.
+    const unsigned index = occupied.NextFree(0);
+    Enemy *enemy = &enemies[index];
+    if (index == MAX_ENEMIES)
+        return enemy;
 
-    enemy = this->enemies;
-    for (i = 0; i < MAX_ENEMIES; i++, enemy++)
+    occupied.Include(index);
+    liveSlots.Include(index);
+    *enemy = this->enemyTemplate;
+    if (life >= 0)
     {
-        if (enemy->active)
-        {
-            continue;
-        }
-
-        this->liveSlots.Include(i);
-        *enemy = this->enemyTemplate;
+        enemy->life = life;
+    }
+    enemy->prevRenderPos = enemy->pos = *pos;
+    g_EclManager.CallEclSub(&enemy->currentContext, eclSubId);
+    enemy->currentContext.eclContextArgs = *args;
+    if (g_EclManager.RunEcl(enemy) == ZUN_ERROR)
+    {
+        ReleaseEnemy(index);
+    }
+    else
+    {
+        enemy->UpdatePrev();
+        enemy->color.color = enemy->primaryVm.color.color;
+        enemy->itemDrop = (i8)itemDrop;
         if (life >= 0)
         {
             enemy->life = life;
         }
-        enemy->prevRenderPos = enemy->pos = *pos;
-        g_EclManager.CallEclSub(&enemy->currentContext, eclSubId);
-        enemy->currentContext.eclContextArgs = *args;
-        if (g_EclManager.RunEcl(enemy) == ZUN_ERROR)
+        if (score >= 0)
         {
-            enemy->active = 0;
+            enemy->score = score;
         }
-        else
-        {
-            enemy->UpdatePrev();
-            enemy->color.color = enemy->primaryVm.color.color;
-            enemy->itemDrop = (i8)itemDrop;
-            if (life >= 0)
-            {
-                enemy->life = life;
-            }
-            if (score >= 0)
-            {
-                enemy->score = score;
-            }
-            enemy->maxLife = enemy->life;
-        }
-        break;
+        enemy->maxLife = enemy->life;
     }
     return enemy;
 }
@@ -377,14 +366,28 @@ stop:
     timeline->timelineTime++;
 }
 
+static void ClearNonBossEnemies()
+{
+    auto &manager = g_EnemyManager;
+    for (unsigned i = manager.occupied.Next(manager.liveSlots.first); i < manager.liveSlots.end;
+         i = manager.occupied.Next(i + 1))
+    {
+        auto &enemy = manager.enemies[i];
+        if (!enemy.active || enemy.isBoss)
+            continue;
+        enemy.life = 0;
+        if (!enemy.canDie && enemy.deathCallbackSub >= 0)
+        {
+            g_EclManager.CallEclSub(&enemy.currentContext, (i16)enemy.deathCallbackSub);
+            enemy.deathCallbackSub = -1;
+        }
+    }
+}
+
 i32 Enemy::HandleLifeCallback()
 {
-    i32 j;
     i32 i;
-    Enemy *enemy;
-
-    enemy = g_EnemyManager.enemies;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(enemy->lifeCallbackThreshold); i++)
+    for (i = 0; i < ARRAY_SIZE_SIGNED(this->lifeCallbackThreshold); i++)
     {
         if (this->lifeCallbackThreshold[i] < 0)
         {
@@ -407,26 +410,7 @@ i32 Enemy::HandleLifeCallback()
             this->stackDepth = 0;
             this->bulletProps = g_EnemyManager.enemyTemplate.bulletProps;
             this->shootInterval = 0;
-            const ActiveRange &live = g_EnemyManager.liveSlots;
-            for (j = live.first, enemy = g_EnemyManager.enemies + j; (unsigned)j < live.end; j++, enemy++)
-            {
-                if (!enemy->active)
-                {
-                    continue;
-                }
-
-                if (enemy->isBoss)
-                {
-                    continue;
-                }
-
-                enemy->life = 0;
-                if (!enemy->canDie && enemy->deathCallbackSub >= 0)
-                {
-                    g_EclManager.CallEclSub(&enemy->currentContext, (i16)enemy->deathCallbackSub);
-                    enemy->deathCallbackSub = -1;
-                }
-            }
+            ClearNonBossEnemies();
             return TRUE;
         }
     }
@@ -436,8 +420,6 @@ i32 Enemy::HandleLifeCallback()
 
 i32 Enemy::HandleTimerCallback()
 {
-    i32 j;
-    Enemy *enemy;
     u32 cherryPenalty;
     i32 maxIdx;
     i32 max;
@@ -486,26 +468,7 @@ i32 Enemy::HandleTimerCallback()
             cherryPenalty -= (i32)cherryPenalty % 10;
             g_GameManager.cherry -= cherryPenalty;
         }
-        const ActiveRange &live = g_EnemyManager.liveSlots;
-        for (j = live.first, enemy = g_EnemyManager.enemies + j; (unsigned)j < live.end; j++, enemy++)
-        {
-            if (!enemy->active)
-            {
-                continue;
-            }
-
-            if (enemy->isBoss)
-            {
-                continue;
-            }
-
-            enemy->life = 0;
-            if (!enemy->canDie && enemy->deathCallbackSub >= 0)
-            {
-                g_EclManager.CallEclSub(&enemy->currentContext, (i16)enemy->deathCallbackSub);
-                enemy->deathCallbackSub = -1;
-            }
-        }
+        ClearNonBossEnemies();
         this->periodicCallbackSub = -1;
         this->bulletProps = g_EnemyManager.enemyTemplate.bulletProps;
         this->shootInterval = 0;
@@ -524,11 +487,7 @@ i32 Enemy::HandleTimerCallback()
 
 void Enemy::Despawn()
 {
-    if (this->deathType == ENEMY_DEATH_DESPAWN)
-    {
-        this->active = 0;
-    }
-    else
+    if (this->deathType != ENEMY_DEATH_DESPAWN)
     {
         this->canDie = 0;
     }
@@ -609,6 +568,7 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
     i32 stageFactor;
     ZunVec3 enemyDiff;
 
+    Player::DamageSources damageSources;
     collisionOut = 0;
     stageFactor = g_GameManager.currentStage >= STAGE5 ? 10 : g_GameManager.currentStage * 2;
     if (!g_Gui.HasCurrentMsgIdx())
@@ -631,17 +591,28 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
         {
             arg->timelines[i].timelineInstr = g_EclManager.GetTimeline(i);
         }
+        TouhouCtr::Profiler::SectionScope timing(Ctr::Diagnostics::Section::EnemyTimeline);
         RunEclTimeline(&arg->timelines[i]);
     }
 
+    // The previous frame selects the traversal only. Slot membership stays live.
+    const unsigned span = arg->liveSlots.end - arg->liveSlots.first;
+    const bool sparse = span >= 32 && unsigned(arg->enemyCountReal) * 8 < span;
     arg->enemyCountReal = 0;
     // ECL may spawn enemies, so the end is reread to keep slot order.
-    for (i = arg->liveSlots.first, enemy = arg->enemies + i; (unsigned)i < arg->liveSlots.end; i++, enemy++)
+    for (i = arg->liveSlots.first; (unsigned)i < arg->liveSlots.end; ++i)
     {
-        if (!enemy->active)
+        // Walk contiguous enemies directly. After a hole, jump over the rest
+        // of the gap using the current mask, including any new ECL spawns.
+        if (!arg->enemies[i].active)
         {
-            continue;
+            if (!sparse)
+                continue;
+            i = arg->occupied.Next(i + 1);
+            if ((unsigned)i >= arg->liveSlots.end)
+                break;
         }
+        enemy = &arg->enemies[i];
         enemy->UpdatePrev();
         enemy->prevRenderPos = enemy->pos;
         arg->enemyCountReal++;
@@ -652,16 +623,24 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
             goto LAB_00421da7;
         }
     HUH:
-        if (g_EclManager.RunEcl(enemy) == ZUN_ERROR)
+        bool eclFailed;
         {
-            enemy->active = 0;
+            TouhouCtr::Profiler::SectionScope timing(Ctr::Diagnostics::Section::EnemyScripts);
+            eclFailed = g_EclManager.RunEcl(enemy) == ZUN_ERROR;
+        }
+        if (eclFailed)
+        {
+            arg->ReleaseEnemy(i);
             enemy->Despawn();
             continue;
         }
         if (!enemy->disableMovement)
         {
             enemy->ClampPos();
-            enemy->Move();
+            {
+                TouhouCtr::Profiler::SectionScope timing(Ctr::Diagnostics::Section::EnemyMove);
+                enemy->Move();
+            }
             enemy->ClampPos();
             if (enemy->specialEffect && !enemy->customSpecialEffectPos)
             {
@@ -706,7 +685,7 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
                                         enemy->primaryVm.sprite->heightPx))) &&
             !enemy->disableOOBDespawn)
         {
-            enemy->active = 0;
+            arg->ReleaseEnemy(i);
             enemy->Despawn();
             continue;
         }
@@ -718,14 +697,17 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
         {
             goto HUH;
         }
-        enemy->primaryVm.color.color = enemy->color.color;
-        g_AnmManager->ExecuteScript(&enemy->primaryVm);
-        enemy->color.color = enemy->primaryVm.color.color;
-        for (j = 0; j < ARRAY_SIZE_SIGNED(enemy->vms); j++)
         {
-            if (enemy->vms[j].anmFileIdx >= 0 && g_AnmManager->ExecuteScript(enemy->vms + j))
+            TouhouCtr::Profiler::SectionScope timing(Ctr::Diagnostics::Section::EnemyAnimation);
+            enemy->primaryVm.color.color = enemy->color.color;
+            g_AnmManager->ExecuteScript(&enemy->primaryVm);
+            enemy->color.color = enemy->primaryVm.color.color;
+            for (j = 0; j < ARRAY_SIZE_SIGNED(enemy->vms); j++)
             {
-                enemy->vms[j].anmFileIdx = -1;
+                if (enemy->vms[j].anmFileIdx >= 0 && g_AnmManager->ExecuteScript(enemy->vms + j))
+                {
+                    enemy->vms[j].anmFileIdx = -1;
+                }
             }
         }
         collisionOut = 0;
@@ -753,11 +735,14 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
             enemy->lastDamage = 0;
             if (enemy->canDie && enemy->isHittable)
             {
-                damage = g_Player.CalcDamageToEnemy(&enemy->pos, &enemy->hitboxSize, &collisionOut);
+                const bool lastCheck = (unsigned)(i + 1) == arg->liveSlots.end && enemy->grazeSize.x <= 0.0f;
+                auto *sources = lastCheck && !damageSources.prepared ? nullptr : &damageSources;
+                damage = g_Player.CalcDamageToEnemy(&enemy->pos, &enemy->hitboxSize, &collisionOut, sources);
                 if (enemy->grazeSize.x > 0.0f)
                 {
                     grazeDamage =
-                        g_Player.CalcDamageToEnemy(&enemy->pos, &enemy->grazeSize, &collisionOut);
+                        g_Player.CalcDamageToEnemy(&enemy->pos, &enemy->grazeSize,
+                                                   &collisionOut, &damageSources);
                     if (collisionOut == 0)
                     {
                         damage = (i32)((f32)damage + (f32)grazeDamage / 2.5f);
@@ -941,7 +926,7 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
                 goto END_BOSS;
             case ENEMY_DEATH_DESPAWN:
                 g_GameManager.AddScore(enemy->score);
-                enemy->active = 0;
+                arg->ReleaseEnemy(i);
                 goto END_BOSS;
             END_BOSS:
                 if (enemy->isBoss)
@@ -1465,8 +1450,9 @@ i32 EnemyManager::RemoveAllEnemies(i32 scoreMax, i32 scoreMin)
 
     totalScore = scoreMin;
     popupScore = 2000;
-    for (i = liveSlots.first, enemy = enemies + i; (unsigned)i < liveSlots.end; i++, enemy++)
+    for (i = occupied.Next(liveSlots.first); (unsigned)i < liveSlots.end; i = occupied.Next(i + 1))
     {
+        enemy = &enemies[i];
         if (!enemy->active)
         {
             continue;

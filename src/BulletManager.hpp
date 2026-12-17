@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActiveRange.hpp"
 #include "ItemManager.hpp"
 #include "ZunMath.hpp"
 #include "ZunResult.hpp"
@@ -49,19 +50,6 @@ struct BulletTypeInfo
 
 struct BulletTypeSprites
 {
-    void UpdatePrev()
-    {
-        spriteBullet.UpdatePrev();
-        UpdateEffectPrev();
-    }
-    void UpdateEffectPrev()
-    {
-        spriteSpawnEffectFast.UpdatePrev();
-        spriteSpawnEffectNormal.UpdatePrev();
-        spriteSpawnEffectSlow.UpdatePrev();
-        spriteSpawnEffectDonut.UpdatePrev();
-    }
-
     AnmVm spriteBullet;
     AnmVm spriteSpawnEffectFast;
     AnmVm spriteSpawnEffectNormal;
@@ -72,6 +60,53 @@ struct BulletTypeSprites
     u8 bulletHeight;
     u8 collisionType;
     // pad 1
+};
+
+// The template owns all three scripts. A live bullet runs at most one
+// spawn script, but can enter the cancel animation from any state.
+struct BulletSprites
+{
+    ZunVec3 grazeSize;
+    u8 unused_b88;
+    u8 bulletHeight;
+    u8 collisionType;
+    AnmVm spriteBullet;
+    AnmVm spawn;
+    AnmVm spriteSpawnEffectDonut;
+
+    void CopyProperties(const BulletTypeSprites &source)
+    {
+        grazeSize = source.grazeSize;
+        unused_b88 = source.unused_b88;
+        bulletHeight = source.bulletHeight;
+        collisionType = source.collisionType;
+    }
+
+    void Replace(const BulletTypeSprites &source, unsigned state)
+    {
+        CopyProperties(source);
+        spriteBullet = source.spriteBullet;
+        spriteSpawnEffectDonut = source.spriteSpawnEffectDonut;
+        spriteSpawnEffectDonut.UpdatePrev();
+        switch (state)
+        {
+        case BULLET_SPAWNING_FAST:
+            spawn = source.spriteSpawnEffectFast;
+            break;
+        case BULLET_SPAWNING_NORMAL:
+            spawn = source.spriteSpawnEffectNormal;
+            break;
+        case BULLET_SPAWNING_SLOW:
+            spawn = source.spriteSpawnEffectSlow;
+            break;
+        }
+    }
+
+    void UpdateEffectPrev()
+    {
+        spawn.UpdatePrev();
+        spriteSpawnEffectDonut.UpdatePrev();
+    }
 };
 
 struct BulletCommand
@@ -199,12 +234,37 @@ struct Laser
     // pad 2
 };
 
+// The simulation scans Bullet records in slot order. Animation and command
+// storage has the same lifetime and slot number, but a separate stride.
+struct BulletPayload
+{
+    BulletSprites sprites;
+    BulletCommand commands[5];
+    BulletCommandState commandStates[5];
+};
+
 struct Bullet
 {
     BulletCommand *AddCommand(i32 command, i32 flag, u32 type);
     void AddAngleAccelCommand(i32 command, i32 flag, i32 duration, f32 angle, f32 speed);
     void AddTargetVelocityCommand(i32 command, i32 flag, i32 duration, f32 speed, f32 angle);
     void RunCommands();
+
+    void UpdatePrev()
+    {
+        prevPos = pos;
+        prevAngle = angle;
+        if (state == BULLET_DESPAWN)
+        {
+            payload->sprites.spriteSpawnEffectDonut.UpdatePrev();
+            return;
+        }
+
+        // A spawn can finish and run the normal animation in the same tick.
+        payload->sprites.spriteBullet.UpdatePrev();
+        if (state != BULLET_NORMAL)
+            payload->sprites.spawn.UpdatePrev();
+    }
 
     void UpdateBulletBurstSpeed();
     void UpdateBulletTargetVelocity();
@@ -214,7 +274,7 @@ struct Bullet
     void UpdateBulletDirChangeAimAtPlayer();
     void UpdateBulletBounce();
 
-    void Draw();
+    AnmVm *PrepareDraw();
 
     void Initialize()
     {
@@ -225,42 +285,30 @@ struct Bullet
 
     void ClearCommand(i32 idx)
     {
-        this->commands[idx].type = 0;
+        payload->commands[idx].type = 0;
+        commandBlocked = false;
     }
 
-    BulletTypeSprites sprites;
     ZunVec3 pos;
     ZunVec3 prevPos;
     ZunVec3 velocity;
-    ZunVec3 unused_ba4;
     f32 speed;
-    f32 accel;
-    f32 angleVel;
     f32 angle;
     f32 prevAngle;
-    f32 unused_bc0;
-    f32 unused_bc4;
     ZunTimer timer1;
     ZunTimer timer2;
-    i32 unused_be0[4];
     i32 spawnDelay;
     u16 exFlags;
     u16 moreFlags;
     i16 spriteOffset;
-    i16 unused_bfa;
     u16 state;
     u16 outOfBoundsTime;
-    u8 spawned;
-    u8 grazed;
-    // Whether the spawn and despawn sprites changed since their last prev copy.
-    u8 effectSpritesMoved;
-    // pad 1
-    Bullet *next;
+    u8 grazed : 1;
+    u8 commandBlocked : 1;
+    u8 curCmdIdx;
     i32 state2;
     i32 soundIdx;
-    i32 curCmdIdx;
-    BulletCommand commands[5];
-    BulletCommandState commandStates[5];
+    BulletPayload *payload;
 };
 
 #define MAX_BULLETS 1024
@@ -297,19 +345,34 @@ struct BulletManager
     i32 SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32 y, f32 angle);
     void StopBulletMovement();
 
+    template <class Visit> void ForEachScriptBullet(Visit visit)
+    {
+        // The previous update's count only selects a traversal. Scripts check
+        // state themselves, and may spawn into later slots during the scan.
+        if (bulletCount >= MAX_BULLETS / 3)
+        {
+            for (unsigned index = 0; index < MAX_BULLETS; ++index)
+                visit(&bullets[index], index);
+            return;
+        }
+        for (unsigned index = occupied.Next(0); index < MAX_BULLETS; index = occupied.Next(index + 1))
+            visit(&bullets[index], index);
+    }
+
     BulletTypeSprites bulletTypeTemplates[16];
     Bullet bullets[MAX_BULLETS + 1];
+    BulletPayload payloads[MAX_BULLETS + 1];
     Laser lasers[64];
+    SlotMask<64> laserSlots;
     i32 bulletCount;
     i32 screenClearTime;
     ZunTimer time;
     i32 updateCount;
     const char *etamaAnmPath;
-    Bullet *bulletsPtrs[6];
     Bullet *AllocateBullet();
     void ReleaseBullet(Bullet *bullet);
     static_assert(MAX_BULLETS % 32 == 0);
-    u32 occupied[MAX_BULLETS / 32];
+    SlotMask<MAX_BULLETS> occupied;
     unsigned nextBulletIndex;
     ItemType itemType;
 };

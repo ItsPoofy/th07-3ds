@@ -1,4 +1,7 @@
+#include <touhou_ctr/SpriteOrder.hpp>
+#include <touhou_ctr/LaserGeometry.hpp>
 #include "BulletManager.hpp"
+#include "ctr/Diagnostics.hpp"
 
 #include "AnmIdx.hpp"
 #include "AnmManager.hpp"
@@ -81,14 +84,14 @@ void BulletManager::SetActiveSpriteByResolution(AnmVm *sprite, AnmVm *bulletType
 {
     if (sprite->activeSpriteIdx != bulletTypeTemplate->activeSpriteIdx + spriteOffset)
     {
-        if (bullet->sprites.spriteBullet.sprite->heightPx <= 16.0f)
+        if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 16.0f)
         {
             g_AnmManager->SetActiveSprite(sprite, bulletTypeTemplate->activeSpriteIdx +
                                                       g_BulletSpriteOffset16Px[spriteOffset]);
         }
         else
         {
-            if (bullet->sprites.spriteBullet.sprite->heightPx <= 32.0f)
+            if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 32.0f)
             {
                 g_AnmManager->SetActiveSprite(sprite, bulletTypeTemplate->activeSpriteIdx +
                                                           g_BulletSpriteOffset32Px[spriteOffset]);
@@ -105,27 +108,17 @@ void BulletManager::SetActiveSpriteByResolution(AnmVm *sprite, AnmVm *bulletType
 // Keep TH06's circular allocation order, including the unused prefix of the first word.
 Bullet *BulletManager::AllocateBullet()
 {
-    const unsigned start = nextBulletIndex / 32;
-    unsigned word = start;
-    u32 available = ~occupied[word] & (~0u << (nextBulletIndex % 32));
-    while (!available)
-    {
-        word = (word + 1) % std::size(occupied);
-        available = ~occupied[word];
-        if (word == start && !available)
-            return nullptr;
-    }
-    const unsigned bit = std::countr_zero(available);
-    occupied[word] |= 1u << bit;
-    const unsigned index = word * 32 + bit;
-    nextBulletIndex = (index + 1) % MAX_BULLETS;
+    const unsigned index = occupied.Acquire(nextBulletIndex);
+    if (index == MAX_BULLETS)
+        return nullptr;
+    bullets[index].payload = &payloads[index];
     return &bullets[index];
 }
 
 void BulletManager::ReleaseBullet(Bullet *bullet)
 {
     const unsigned index = bullet - bullets;
-    occupied[index / 32] &= ~(1u << (index % 32));
+    occupied.Exclude(index);
     bullet->Initialize();
 }
 
@@ -199,7 +192,6 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
                       bulletProps->speed2;
     }
     bullet->state = BULLET_NORMAL;
-    bullet->spawned = 1;
     bullet->grazed = 0;
     bullet->timer1 = 0;
     bullet->timer2 = 0;
@@ -212,45 +204,42 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     bullet->exFlags = (i16)bulletProps->flags;
     bullet->spriteOffset = bulletProps->spriteOffset;
     bullet->state2 = 0;
-    AnmVm::AssignVm(&bullet->sprites.spriteBullet, &bulletProps->sprites->spriteBullet);
-    AnmVm::AssignVm(&bullet->sprites.spriteSpawnEffectDonut,
+    AnmVm::AssignVm(&bullet->payload->sprites.spriteBullet, &bulletProps->sprites->spriteBullet);
+    AnmVm::AssignVm(&bullet->payload->sprites.spriteSpawnEffectDonut,
                     &bulletProps->sprites->spriteSpawnEffectDonut);
-    bullet->sprites.grazeSize = bulletProps->sprites->grazeSize;
-    bullet->sprites.unused_b88 = bulletProps->sprites->unused_b88;
-    bullet->sprites.bulletHeight = bulletProps->sprites->bulletHeight;
-    bullet->sprites.collisionType = bulletProps->sprites->collisionType;
+    bullet->payload->sprites.CopyProperties(*bulletProps->sprites);
     bullet->soundIdx = bulletProps->soundOverride;
     bullet->spawnDelay = 0;
-    if (bullet->sprites.spriteBullet.activeSpriteIdx !=
+    if (bullet->payload->sprites.spriteBullet.activeSpriteIdx !=
         bulletProps->sprites->spriteBullet.activeSpriteIdx + bulletProps->spriteOffset)
     {
-        g_AnmManager->SetActiveSprite(&bullet->sprites.spriteBullet,
+        g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
                                       bulletProps->sprites->spriteBullet.activeSpriteIdx +
                                           bulletProps->spriteOffset);
     }
-    if (bullet->sprites.spriteSpawnEffectDonut.activeSpriteIdx !=
+    if (bullet->payload->sprites.spriteSpawnEffectDonut.activeSpriteIdx !=
         bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx + bulletProps->spriteOffset)
     {
-        if (bullet->sprites.spriteBullet.sprite->heightPx <= 16.0f)
+        if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 16.0f)
         {
             g_AnmManager->SetActiveSprite(
-                &bullet->sprites.spriteSpawnEffectDonut,
+                &bullet->payload->sprites.spriteSpawnEffectDonut,
                 bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx +
                     g_BulletSpriteOffset16Px[bulletProps->spriteOffset]);
         }
         else
         {
-            if (bullet->sprites.spriteBullet.sprite->heightPx <= 32.0f)
+            if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 32.0f)
             {
                 g_AnmManager->SetActiveSprite(
-                    &bullet->sprites.spriteSpawnEffectDonut,
+                    &bullet->payload->sprites.spriteSpawnEffectDonut,
                     bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx +
                         g_BulletSpriteOffset32Px[bulletProps->spriteOffset]);
             }
             else
             {
                 g_AnmManager->SetActiveSprite(
-                    &bullet->sprites.spriteSpawnEffectDonut,
+                    &bullet->payload->sprites.spriteSpawnEffectDonut,
                     bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx +
                         bulletProps->spriteOffset);
             }
@@ -259,9 +248,9 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
 
     if (bulletProps->flags & 2)
     {
-        AnmVm::AssignVm(&bullet->sprites.spriteSpawnEffectFast,
+        AnmVm::AssignVm(&bullet->payload->sprites.spawn,
                         &bulletProps->sprites->spriteSpawnEffectFast);
-        SetActiveSpriteByResolution(&bullet->sprites.spriteSpawnEffectFast,
+        SetActiveSpriteByResolution(&bullet->payload->sprites.spawn,
                                     &bulletProps->sprites->spriteSpawnEffectFast, bullet,
                                     bulletProps->spriteOffset);
         bullet->state = BULLET_SPAWNING_FAST;
@@ -270,9 +259,9 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     }
     else if (bulletProps->flags & 4)
     {
-        AnmVm::AssignVm(&bullet->sprites.spriteSpawnEffectNormal,
+        AnmVm::AssignVm(&bullet->payload->sprites.spawn,
                         &bulletProps->sprites->spriteSpawnEffectNormal);
-        SetActiveSpriteByResolution(&bullet->sprites.spriteSpawnEffectNormal,
+        SetActiveSpriteByResolution(&bullet->payload->sprites.spawn,
                                     &bulletProps->sprites->spriteSpawnEffectNormal, bullet,
                                     (i32)bulletProps->spriteOffset);
         bullet->state = BULLET_SPAWNING_NORMAL;
@@ -281,21 +270,23 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     }
     else if (bulletProps->flags & 8)
     {
-        AnmVm::AssignVm(&bullet->sprites.spriteSpawnEffectSlow,
+        AnmVm::AssignVm(&bullet->payload->sprites.spawn,
                         &bulletProps->sprites->spriteSpawnEffectSlow);
-        SetActiveSpriteByResolution(&bullet->sprites.spriteSpawnEffectSlow,
+        SetActiveSpriteByResolution(&bullet->payload->sprites.spawn,
                                     &bulletProps->sprites->spriteSpawnEffectSlow, bullet,
                                     (i32)bulletProps->spriteOffset);
         bullet->state = BULLET_SPAWNING_SLOW;
         bullet->pos -= bullet->velocity * 4.0f;
         bullet->prevPos = bullet->pos;
     }
-    memcpy(bullet->commands, bulletProps->commands, sizeof(bullet->commands));
+    memcpy(bullet->payload->commands, bulletProps->commands, sizeof(bullet->payload->commands));
     bullet->moreFlags = bulletProps->flags;
     bullet->exFlags = 0;
     bullet->curCmdIdx = 0;
+    bullet->commandBlocked = false;
     bullet->RunCommands();
-    bullet->sprites.UpdatePrev();
+    bullet->payload->sprites.spriteBullet.UpdatePrev();
+    bullet->payload->sprites.UpdateEffectPrev();
 
     if (this->screenClearTime != 0 && (bullet->moreFlags & 0x1000) == 0)
     {
@@ -306,22 +297,30 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
 
 void Bullet::RunCommands()
 {
+    // A serial command cannot start until the active motion ends.
+    // Script edits invalidate the wait even when they reuse the same slot.
+    if (commandBlocked && exFlags)
+        return;
+    commandBlocked = false;
     BulletCommand *cmd;
 
     for (;;)
     {
-        if (this->curCmdIdx >= ARRAY_SIZE_SIGNED(this->commands))
+        if (this->curCmdIdx >= ARRAY_SIZE_SIGNED(this->payload->commands))
         {
             return;
         }
 
-        cmd = &this->commands[this->curCmdIdx];
+        cmd = &this->payload->commands[this->curCmdIdx];
         if (cmd->type == 0)
         {
+            // AddCommand restarts the stream when an enemy script changes it.
+            curCmdIdx = std::size(payload->commands);
             return;
         }
         if (cmd->flag == 0 && this->exFlags != 0)
         {
+            commandBlocked = true;
             return;
         }
         if (((u32)this->moreFlags & cmd->type) == 0)
@@ -334,18 +333,18 @@ void Bullet::RunCommands()
         {
         case 1:
             this->exFlags |= 1;
-            this->commandStates[0].timer = 0;
-            this->commandStates[0].vec3.z = 0.0f;
+            this->payload->commandStates[0].timer = 0;
+            this->payload->commandStates[0].vec3.z = 0.0f;
             break;
         case 0x10:
             this->exFlags |= 0x10;
-            this->commandStates[1].speed = cmd->speed;
-            this->commandStates[1].angle = cmd->angle > -990.0f ? cmd->angle : this->angle;
-            this->commandStates[1].timer = 0;
-            this->commandStates[1].duration = cmd->duration;
-            this->commandStates[1].vec3.FromAngleMagnitude(
-                this->commandStates[1].angle,
-                g_Supervisor.effectiveFramerateMultiplier * this->commandStates[1].speed);
+            this->payload->commandStates[1].speed = cmd->speed;
+            this->payload->commandStates[1].angle = cmd->angle > -990.0f ? cmd->angle : this->angle;
+            this->payload->commandStates[1].timer = 0;
+            this->payload->commandStates[1].duration = cmd->duration;
+            this->payload->commandStates[1].vec3.FromAngleMagnitude(
+                this->payload->commandStates[1].angle,
+                g_Supervisor.effectiveFramerateMultiplier * this->payload->commandStates[1].speed);
             if (this->curCmdIdx != 0 && this->soundIdx >= 0)
             {
                 g_SoundPlayer.PlaySoundByIdx(this->soundIdx, 0);
@@ -353,10 +352,10 @@ void Bullet::RunCommands()
             break;
         case 0x20:
             this->exFlags |= 0x20;
-            this->commandStates[2].speed = cmd->speed;
-            this->commandStates[2].angle = cmd->angle;
-            this->commandStates[2].timer = 0;
-            this->commandStates[2].duration = cmd->duration;
+            this->payload->commandStates[2].speed = cmd->speed;
+            this->payload->commandStates[2].angle = cmd->angle;
+            this->payload->commandStates[2].timer = 0;
+            this->payload->commandStates[2].duration = cmd->duration;
             if (this->curCmdIdx != 0 && this->soundIdx >= 0)
             {
                 g_SoundPlayer.PlaySoundByIdx(this->soundIdx, 0);
@@ -367,26 +366,26 @@ void Bullet::RunCommands()
         case 0x100:
             this->exFlags |= cmd->type;
             // ZUN quirk: Using the BulletCommand's speed for BulletCommandState's angle?
-            this->commandStates[3].angle = cmd->speed;
-            this->commandStates[3].speed = cmd->angle > -999.0f ? cmd->angle : this->speed;
-            this->commandStates[3].timer = 0;
-            this->commandStates[3].duration = cmd->duration;
-            this->commandStates[3].maxTimes = cmd->loopCount;
-            this->commandStates[3].minTimes = 0;
+            this->payload->commandStates[3].angle = cmd->speed;
+            this->payload->commandStates[3].speed = cmd->angle > -999.0f ? cmd->angle : this->speed;
+            this->payload->commandStates[3].timer = 0;
+            this->payload->commandStates[3].duration = cmd->duration;
+            this->payload->commandStates[3].maxTimes = cmd->loopCount;
+            this->payload->commandStates[3].minTimes = 0;
             break;
         case 0x400:
         case 0x800:
             this->exFlags |= cmd->type;
             if (cmd->speed >= 0.0f)
             {
-                this->commandStates[4].speed = cmd->speed;
+                this->payload->commandStates[4].speed = cmd->speed;
             }
             else
             {
-                this->commandStates[4].speed = this->speed;
+                this->payload->commandStates[4].speed = this->speed;
             }
-            this->commandStates[4].maxTimes = cmd->duration;
-            this->commandStates[4].duration = 0;
+            this->payload->commandStates[4].maxTimes = cmd->duration;
+            this->payload->commandStates[4].duration = 0;
             break;
         case 0x2000:
             this->spawnDelay = cmd->duration;
@@ -404,11 +403,9 @@ namespace
 template <typename Callback>
 void ForEachActiveBullet(BulletManager &manager, Callback visit)
 {
-    for (unsigned word = 0; word < std::size(manager.occupied); ++word)
-    {
-        for (u32 bits = manager.occupied[word]; bits; bits &= bits - 1)
-            visit(&manager.bullets[word * 32 + std::countr_zero(bits)]);
-    }
+    SlotMask<MAX_BULLETS>::Cursor slots(manager.occupied);
+    for (unsigned i = slots.Next(); i < MAX_BULLETS; i = slots.Next())
+        visit(&manager.bullets[i]);
 }
 }
 
@@ -437,6 +434,7 @@ void BulletManager::RemoveAllBullets(i32 itemState)
                 g_ItemManager.SpawnItem(&bullet->pos, ITEM_CHERRY_SMALL, ITEM_STATE_AUTOCOLLECT);
             }
             ReleaseBullet(bullet);
+            memset(bullet->payload, 0, sizeof(BulletPayload));
             memset(bullet, 0, sizeof(Bullet));
         }
         else
@@ -444,13 +442,10 @@ void BulletManager::RemoveAllBullets(i32 itemState)
             bullet->state = BULLET_DESPAWN;
         }
     });
-    laser = this->lasers;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(this->lasers); i++, laser++)
+    for (i = this->laserSlots.Next(0); i < ARRAY_SIZE_SIGNED(this->lasers);
+         i = this->laserSlots.Next(i + 1))
     {
-        if (!laser->isInUse)
-        {
-            continue;
-        }
+        laser = &this->lasers[i];
         if ((laser->flags & 4) != 0 && itemState != 10)
         {
             continue;
@@ -513,13 +508,10 @@ i32 BulletManager::DespawnBullets(i32 maxScore, ZunBool turnIntoItem)
         }
         bullet->state = BULLET_DESPAWN;
     });
-    laser = this->lasers;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(this->lasers); i++, laser++)
+    for (i = this->laserSlots.Next(0); i < ARRAY_SIZE_SIGNED(this->lasers);
+         i = this->laserSlots.Next(i + 1))
     {
-        if (!laser->isInUse)
-        {
-            continue;
-        }
+        laser = &this->lasers[i];
         if (laser->state < LASER_DESPAWNING)
         {
             laser->state = LASER_DESPAWNING;
@@ -564,6 +556,7 @@ void BulletManager::RemoveBulletsInRadius(ZunVec3 *centerPos, f32 radius)
 
         g_ItemManager.SpawnItem(&bullet->pos, ITEM_POINT_BULLET, ITEM_STATE_AUTOCOLLECT);
         ReleaseBullet(bullet);
+        memset(bullet->payload, 0, sizeof(BulletPayload));
         memset(bullet, 0, sizeof(Bullet));
     });
 }
@@ -630,6 +623,7 @@ Laser *BulletManager::SpawnLaserPattern(EnemyLaserShooter *laserShooter)
         laser->prevPos = laser->pos = laserShooter->pos;
         laser->color = laserShooter->spriteOffset;
         laser->isInUse = TRUE;
+        laserSlots.Include(i);
         laser->prevAngle = laser->angle = laserShooter->angle1;
         if (laserShooter->type == 0)
         {
@@ -666,9 +660,9 @@ Laser *BulletManager::SpawnLaserPattern(EnemyLaserShooter *laserShooter)
 
 void Bullet::UpdateBulletBurstSpeed()
 {
-    if (this->commandStates[0].timer <= 16)
+    if (this->payload->commandStates[0].timer <= 16)
     {
-        f32 speed = 5.0f - this->commandStates[0].timer.AsFloat() * 5.0f / 16.0f;
+        f32 speed = 5.0f - this->payload->commandStates[0].timer.AsFloat() * 5.0f / 16.0f;
         this->velocity.FromAngleMagnitude(
             this->angle, (speed + this->speed) * g_Supervisor.effectiveFramerateMultiplier);
     }
@@ -676,132 +670,132 @@ void Bullet::UpdateBulletBurstSpeed()
     {
         this->exFlags ^= 1;
     }
-    this->commandStates[0].timer++;
+    this->payload->commandStates[0].timer++;
 }
 
 void Bullet::UpdateBulletTargetVelocity()
 {
-    if (this->commandStates[1].timer >= this->commandStates[1].duration)
+    if (this->payload->commandStates[1].timer >= this->payload->commandStates[1].duration)
     {
         this->exFlags = this->exFlags & 0xffffffef;
     }
     else
     {
-        this->velocity += this->commandStates[1].vec3 * g_Supervisor.effectiveFramerateMultiplier;
+        this->velocity += this->payload->commandStates[1].vec3 * g_Supervisor.effectiveFramerateMultiplier;
         if (fabsf(this->velocity.x) > 0.0001f || fabsf(this->velocity.y) > 0.0001f)
         {
             this->angle = atan2f(this->velocity.y, this->velocity.x);
         }
     }
-    this->commandStates[1].timer++;
+    this->payload->commandStates[1].timer++;
 }
 
 void Bullet::UpdateBulletTargetAngle()
 {
-    if (this->commandStates[2].timer >= this->commandStates[2].duration)
+    if (this->payload->commandStates[2].timer >= this->payload->commandStates[2].duration)
     {
         this->exFlags = this->exFlags & 0xffffffdf;
     }
     else
     {
         this->angle = utils::AddNormalizeAngle(
-            this->angle, this->commandStates[2].angle * g_Supervisor.effectiveFramerateMultiplier);
-        this->speed += this->commandStates[2].speed * g_Supervisor.effectiveFramerateMultiplier;
+            this->angle, this->payload->commandStates[2].angle * g_Supervisor.effectiveFramerateMultiplier);
+        this->speed += this->payload->commandStates[2].speed * g_Supervisor.effectiveFramerateMultiplier;
         this->velocity.FromAngleMagnitude(this->angle,
                                           this->speed * g_Supervisor.effectiveFramerateMultiplier);
     }
-    this->commandStates[2].timer++;
+    this->payload->commandStates[2].timer++;
 }
 
 void Bullet::UpdateBulletDirChangeAndResume()
 {
     f32 speed;
 
-    if (this->commandStates[3].timer >= this->commandStates[3].duration)
+    if (this->payload->commandStates[3].timer >= this->payload->commandStates[3].duration)
     {
         if (this->soundIdx >= 0)
         {
             g_SoundPlayer.PlaySoundByIdx(this->soundIdx, 0);
         }
-        this->commandStates[3].minTimes++;
-        if (this->commandStates[3].minTimes >= this->commandStates[3].maxTimes)
+        this->payload->commandStates[3].minTimes++;
+        if (this->payload->commandStates[3].minTimes >= this->payload->commandStates[3].maxTimes)
         {
             this->exFlags = this->exFlags & 0xffffffbf;
         }
-        this->angle += this->commandStates[3].angle;
-        this->speed = this->commandStates[3].speed;
+        this->angle += this->payload->commandStates[3].angle;
+        this->speed = this->payload->commandStates[3].speed;
         speed = this->speed;
-        this->commandStates[3].timer = 0;
+        this->payload->commandStates[3].timer = 0;
     }
     else
     {
-        speed = this->speed - this->commandStates[3].timer.AsFloat() * this->speed /
-                                  (f32)this->commandStates[3].duration;
+        speed = this->speed - this->payload->commandStates[3].timer.AsFloat() * this->speed /
+                                  (f32)this->payload->commandStates[3].duration;
     }
     this->velocity.FromAngleMagnitude(this->angle,
                                       speed * g_Supervisor.effectiveFramerateMultiplier);
-    this->commandStates[3].timer++;
+    this->payload->commandStates[3].timer++;
 }
 
 void Bullet::UpdateBulletDirChangeAbsoluteAndResume()
 {
     f32 speed;
 
-    if (this->commandStates[3].timer >= this->commandStates[3].duration)
+    if (this->payload->commandStates[3].timer >= this->payload->commandStates[3].duration)
     {
         if (this->soundIdx >= 0)
         {
             g_SoundPlayer.PlaySoundByIdx(this->soundIdx, 0);
         }
-        this->commandStates[3].minTimes++;
-        if (this->commandStates[3].minTimes >= this->commandStates[3].maxTimes)
+        this->payload->commandStates[3].minTimes++;
+        if (this->payload->commandStates[3].minTimes >= this->payload->commandStates[3].maxTimes)
         {
             this->exFlags = this->exFlags & 0xfffffeff;
         }
-        this->angle = this->commandStates[3].angle;
-        this->speed = this->commandStates[3].speed;
+        this->angle = this->payload->commandStates[3].angle;
+        this->speed = this->payload->commandStates[3].speed;
         speed = this->speed;
-        this->commandStates[3].timer = 0;
+        this->payload->commandStates[3].timer = 0;
     }
     else
     {
-        speed = this->speed - this->commandStates[3].timer.AsFloat() * this->speed /
-                                  (f32)this->commandStates[3].duration;
+        speed = this->speed - this->payload->commandStates[3].timer.AsFloat() * this->speed /
+                                  (f32)this->payload->commandStates[3].duration;
     }
     this->velocity.FromAngleMagnitude(this->angle,
                                       speed * g_Supervisor.effectiveFramerateMultiplier);
-    this->commandStates[3].timer++;
+    this->payload->commandStates[3].timer++;
 }
 
 void Bullet::UpdateBulletDirChangeAimAtPlayer()
 {
     f32 speed;
 
-    if (this->commandStates[3].timer >= this->commandStates[3].duration)
+    if (this->payload->commandStates[3].timer >= this->payload->commandStates[3].duration)
     {
         if (this->soundIdx >= 0)
         {
             g_SoundPlayer.PlaySoundByIdx(this->soundIdx, 0);
         }
-        this->commandStates[3].minTimes++;
-        if (this->commandStates[3].minTimes >= this->commandStates[3].maxTimes)
+        this->payload->commandStates[3].minTimes++;
+        if (this->payload->commandStates[3].minTimes >= this->payload->commandStates[3].maxTimes)
         {
             this->exFlags = this->exFlags & 0xffffff7f;
         }
         this->angle = utils::AddNormalizeAngle(g_Player.AngleToPlayer(&this->pos),
-                                               this->commandStates[3].angle);
-        this->speed = this->commandStates[3].speed;
+                                               this->payload->commandStates[3].angle);
+        this->speed = this->payload->commandStates[3].speed;
         speed = this->speed;
-        this->commandStates[3].timer = 0;
+        this->payload->commandStates[3].timer = 0;
     }
     else
     {
-        speed = this->speed - this->commandStates[3].timer.AsFloat() * this->speed /
-                                  (f32)this->commandStates[3].duration;
+        speed = this->speed - this->payload->commandStates[3].timer.AsFloat() * this->speed /
+                                  (f32)this->payload->commandStates[3].duration;
     }
     this->velocity.FromAngleMagnitude(this->angle,
                                       speed * g_Supervisor.effectiveFramerateMultiplier);
-    this->commandStates[3].timer++;
+    this->payload->commandStates[3].timer++;
 }
 
 void Bullet::UpdateBulletBounce()
@@ -809,8 +803,8 @@ void Bullet::UpdateBulletBounce()
     f32 speed;
 
     if (g_GameManager.IsInBounds(this->pos.x, this->pos.y,
-                                 this->sprites.spriteBullet.sprite->widthPx,
-                                 this->sprites.spriteBullet.sprite->heightPx) == 0)
+                                 this->payload->sprites.spriteBullet.sprite->widthPx,
+                                 this->payload->sprites.spriteBullet.sprite->heightPx) == 0)
     {
         if (this->soundIdx >= 0)
         {
@@ -825,12 +819,12 @@ void Bullet::UpdateBulletBounce()
         {
             this->angle = -this->angle;
         }
-        this->speed = this->commandStates[4].speed;
+        this->speed = this->payload->commandStates[4].speed;
         speed = this->speed;
         this->velocity.FromAngleMagnitude(this->angle,
                                           speed * g_Supervisor.effectiveFramerateMultiplier);
-        this->commandStates[4].duration++;
-        if (this->commandStates[4].duration >= this->commandStates[4].maxTimes)
+        this->payload->commandStates[4].duration++;
+        if (this->payload->commandStates[4].duration >= this->payload->commandStates[4].maxTimes)
         {
             this->exFlags = this->exFlags & 0xfffff3ff;
         }
@@ -848,42 +842,23 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
     i32 i;
     i32 collisionRes;
 
-    for (unsigned word = 0; word < std::size(arg->occupied); ++word)
-    {
-        for (u32 bits = arg->occupied[word]; bits; bits &= bits - 1)
-        {
-            auto &active = arg->bullets[word * 32 + std::countr_zero(bits)];
-            active.sprites.spriteBullet.UpdatePrev();
-            // Only the spawning and despawning states run or draw the effect
-            // sprites. One copy after they leave them keeps prev equal to current.
-            const bool effects = active.state != BULLET_NORMAL;
-            if (effects || active.effectSpritesMoved)
-                active.sprites.UpdateEffectPrev();
-            active.effectSpritesMoved = effects;
-            active.prevPos = active.pos;
-            active.prevAngle = active.angle;
-        }
-    }
-
     if (g_GameManager.isTimeStopped)
     {
+        ForEachActiveBullet(*arg, [](Bullet *active) { active->UpdatePrev(); });
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     }
 
+    TouhouCtr::Profiler::SectionScope itemsTiming(Ctr::Diagnostics::Section::ItemsUpdate);
     g_ItemManager.OnUpdate();
+    itemsTiming.Stop();
+    TouhouCtr::Profiler::SectionScope bulletsTiming(Ctr::Diagnostics::Section::BulletsUpdate);
     arg->bulletCount = 0;
-    arg->bulletsPtrs[5] = NULL;
-    arg->bulletsPtrs[4] = NULL;
-    arg->bulletsPtrs[3] = NULL;
-    arg->bulletsPtrs[2] = NULL;
-    arg->bulletsPtrs[1] = NULL;
-    arg->bulletsPtrs[0] = NULL;
 
     // PC processes slot zero first, then runs backwards through the pool.
     // Preserve that order for collisions, item spawning and RNG.
-    int word = int(std::size(arg->occupied));
+    int word = int(std::size(arg->occupied.bits));
     u32 remaining = 0;
-    bool first = (arg->occupied[0] & 1u) != 0;
+    bool first = (arg->occupied.bits[0] & 1u) != 0;
     while (first || remaining || word)
     {
         if (first)
@@ -895,7 +870,7 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         {
             while (!remaining && word)
             {
-                remaining = arg->occupied[--word];
+                remaining = arg->occupied.bits[--word];
                 if (!word)
                     remaining &= ~1u;
             }
@@ -905,6 +880,9 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
             remaining &= ~(1u << bit);
             bullet = &arg->bullets[word * 32 + bit];
         }
+        // Snapshot surviving bullets while their physics data is hot.
+        // Item pickups can remove bullets before this pass.
+        bullet->UpdatePrev();
         arg->bulletCount++;
 
         switch (bullet->state)
@@ -913,7 +891,8 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
             bullet->state = BULLET_NORMAL;
             bullet->timer1 = 0;
         case BULLET_NORMAL:
-            bullet->RunCommands();
+            if (bullet->curCmdIdx < std::size(bullet->payload->commands))
+                bullet->RunCommands();
             if (bullet->exFlags != 0)
             {
                 if ((bullet->exFlags & 1) != 0)
@@ -955,8 +934,8 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
             if (bullet->spawnDelay == 0)
             {
                 if (!g_GameManager.IsInBounds(bullet->pos.x, bullet->pos.y,
-                                              bullet->sprites.spriteBullet.sprite->widthPx,
-                                              bullet->sprites.spriteBullet.sprite->heightPx))
+                                              bullet->payload->sprites.spriteBullet.sprite->widthPx,
+                                              bullet->payload->sprites.spriteBullet.sprite->heightPx))
                 {
                     if ((bullet->exFlags & 0xdc0) != 0)
                     {
@@ -985,7 +964,7 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         do_collision:
             if (!bullet->grazed && bullet->timer2.GetCurrent() >= 16)
             {
-                collisionRes = g_Player.CheckGraze(&bullet->pos, &bullet->sprites.grazeSize);
+                collisionRes = g_Player.CheckGraze(&bullet->pos, &bullet->payload->sprites.grazeSize);
                 if (collisionRes == PLAYER_COLLISION_HIT)
                 {
                     bullet->grazed = 1;
@@ -1004,7 +983,7 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
             }
 
         do_player_collision:
-            collisionRes = g_Player.CalcKillboxCollision(&bullet->pos, &bullet->sprites.grazeSize);
+            collisionRes = g_Player.CalcKillboxCollision(&bullet->pos, &bullet->payload->sprites.grazeSize);
             if (collisionRes != PLAYER_COLLISION_NONE)
             {
                 if (collisionRes != 2 || (bullet->moreFlags & 0x1000) == 0)
@@ -1019,16 +998,16 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
             }
 
         do_sprite_anim:
-            if (bullet->sprites.spriteBullet.currentInstruction)
+            if (bullet->payload->sprites.spriteBullet.currentInstruction)
             {
-                g_AnmManager->ExecuteScript(&bullet->sprites.spriteBullet);
+                g_AnmManager->TickParticle(&bullet->payload->sprites.spriteBullet);
             }
             goto update_timers;
 
         case BULLET_SPAWNING_FAST:
             bullet->timer2--;
             bullet->pos += bullet->velocity / 2.0f;
-            if (!g_AnmManager->ExecuteScript(&bullet->sprites.spriteSpawnEffectFast))
+            if (!g_AnmManager->TickParticle(&bullet->payload->sprites.spawn))
             {
                 goto update_timers;
             }
@@ -1037,7 +1016,7 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         case BULLET_SPAWNING_NORMAL:
             bullet->timer2--;
             bullet->pos += bullet->velocity / 2.5f;
-            if (!g_AnmManager->ExecuteScript(&bullet->sprites.spriteSpawnEffectNormal))
+            if (!g_AnmManager->TickParticle(&bullet->payload->sprites.spawn))
             {
                 goto update_timers;
             }
@@ -1046,7 +1025,7 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         case BULLET_SPAWNING_SLOW:
             bullet->timer2--;
             bullet->pos += bullet->velocity / 3.0f;
-            if (!g_AnmManager->ExecuteScript(&bullet->sprites.spriteSpawnEffectSlow))
+            if (!g_AnmManager->TickParticle(&bullet->payload->sprites.spawn))
             {
                 goto update_timers;
             }
@@ -1054,7 +1033,7 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
 
         case BULLET_DESPAWN:
             bullet->pos += bullet->velocity / 2.0f;
-            if (g_AnmManager->ExecuteScript(&bullet->sprites.spriteSpawnEffectDonut))
+            if (g_AnmManager->TickParticle(&bullet->payload->sprites.spriteSpawnEffectDonut))
             {
                 arg->ReleaseBullet(bullet);
                 continue;
@@ -1068,18 +1047,14 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
     update_timers:
         bullet->timer1++;
         bullet->timer2++;
-        bullet->next = arg->bulletsPtrs[bullet->sprites.collisionType];
-        arg->bulletsPtrs[bullet->sprites.collisionType] = bullet;
-
     }
+    bulletsTiming.Stop();
 
-    laser = arg->lasers;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(arg->lasers); i++, laser++)
+    TouhouCtr::Profiler::SectionScope lasersTiming(Ctr::Diagnostics::Section::LasersUpdate);
+    for (i = arg->laserSlots.Next(0); i < ARRAY_SIZE_SIGNED(arg->lasers);
+         i = arg->laserSlots.Next(i + 1))
     {
-        if (!laser->isInUse)
-        {
-            continue;
-        }
+        laser = &arg->lasers[i];
 
         laser->vm0.UpdatePrev();
         laser->vm1.UpdatePrev();
@@ -1169,6 +1144,7 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
             if (laser->endTime == 0)
             {
                 laser->isInUse = FALSE;
+                arg->laserSlots.Exclude(i);
                 continue;
             }
         case LASER_DESPAWNING:
@@ -1204,15 +1180,18 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
                 break;
             }
             laser->isInUse = FALSE;
+            arg->laserSlots.Exclude(i);
             continue;
         }
         if (laser->startOffset >= (f32)GAME_WINDOW_WIDTH)
         {
             laser->isInUse = FALSE;
+            arg->laserSlots.Exclude(i);
         }
         laser->timer++;
         g_AnmManager->ExecuteScript(&laser->vm0);
     }
+    lasersTiming.Stop();
 
     if (arg->screenClearTime != 0)
     {
@@ -1224,26 +1203,22 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
-void Bullet::Draw()
+AnmVm *Bullet::PrepareDraw()
 {
     AnmVm *vm;
 
     switch (this->state)
     {
     case BULLET_SPAWNING_FAST:
-        vm = &this->sprites.spriteSpawnEffectFast;
-        break;
     case BULLET_SPAWNING_NORMAL:
-        vm = &this->sprites.spriteSpawnEffectNormal;
-        break;
     case BULLET_SPAWNING_SLOW:
-        vm = &this->sprites.spriteSpawnEffectSlow;
+        vm = &this->payload->sprites.spawn;
         break;
     case BULLET_DESPAWN:
-        vm = &this->sprites.spriteSpawnEffectDonut;
+        vm = &this->payload->sprites.spriteSpawnEffectDonut;
         break;
     default:
-        vm = &this->sprites.spriteBullet;
+        vm = &this->payload->sprites.spriteBullet;
         break;
     }
 
@@ -1260,25 +1235,22 @@ void Bullet::Draw()
         vm->prevRotation.z = vm->rotation.z;
         vm->updateRotation = 1;
     }
-    g_AnmManager->Draw(vm);
+    return vm;
 }
 
 u32 BulletManager::OnDraw(BulletManager *arg)
 {
     Bullet *bullet;
     f32 cosine;
-    f32 offset;
     Laser *laser;
     f32 sine;
     i32 i;
 
-    laser = arg->lasers;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(arg->lasers); i++, laser++)
+    TouhouCtr::Profiler::SectionScope lasersTiming(Ctr::Diagnostics::Section::LasersDraw);
+    for (i = arg->laserSlots.Next(0); i < ARRAY_SIZE_SIGNED(arg->lasers);
+         i = arg->laserSlots.Next(i + 1))
     {
-        if (!laser->isInUse)
-        {
-            continue;
-        }
+        laser = &arg->lasers[i];
         ZunVec3 drawPos = laser->prevPos.Lerp(laser->pos, g_RenderAlpha);
         f32 drawAngle = utils::LerpAngle(laser->prevAngle, laser->angle, g_RenderAlpha);
         f32 drawStart = utils::Lerp(laser->prevStartOffset, laser->startOffset, g_RenderAlpha);
@@ -1291,119 +1263,77 @@ u32 BulletManager::OnDraw(BulletManager *arg)
         Float2 origVm0Scale = laser->vm0.scale;
         Float2 origVm0PrevScale = laser->vm0.prevScale;
 
-        offset = (drawEnd - drawStart) / 2.0f + drawStart;
-        laser->vm0.pos.x = cosine * offset + drawPos.x + g_GameManager.arcadeRegionTopLeftPos.x;
-        laser->vm0.pos.y = sine * offset + drawPos.y + g_GameManager.arcadeRegionTopLeftPos.y;
-        laser->vm0.pos.z = 0.05f;
-        laser->vm0.rotation.z = utils::AddNormalizeAngle(ZUN_PI / 2.0f + drawAngle, 0.0f);
-        laser->vm0.prevRotation.z = laser->vm0.rotation.z;
-        laser->vm0.updateRotation = 1;
+        const TouhouCtr::LaserGeometry beam{drawPos.x, drawPos.y, cosine, sine, drawStart, drawEnd};
+        const bool allowFlare = !laser->hideWarning || laser->state != LASER_SPAWNING;
+        beam.Draw<TouhouCtr::FlareFallback::NonPositive>(
+            laser->width, laser->speed, allowFlare,
+            [&](float x, float y, float length) {
+                laser->vm0.pos.x = x + g_GameManager.arcadeRegionTopLeftPos.x;
+                laser->vm0.pos.y = y + g_GameManager.arcadeRegionTopLeftPos.y;
+                laser->vm0.pos.z = 0.05f;
+                laser->vm0.rotation.z = utils::AddNormalizeAngle(ZUN_PI / 2.0f + drawAngle, 0.0f);
+                laser->vm0.prevRotation.z = laser->vm0.rotation.z;
+                laser->vm0.updateRotation = 1;
 
-        if (laser->vm0.sprite && laser->vm0.sprite->heightPx > 0.0f)
-        {
-            laser->vm0.scale.y = (drawEnd - drawStart) / laser->vm0.sprite->heightPx;
-            laser->vm0.prevScale.y = laser->vm0.scale.y;
-        }
+                if (laser->vm0.sprite && laser->vm0.sprite->heightPx > 0.0f)
+                {
+                    laser->vm0.scale.y = length / laser->vm0.sprite->heightPx;
+                    laser->vm0.prevScale.y = laser->vm0.scale.y;
+                }
 
-        laser->color = (laser->color & 0xff000000) | 0xffffff;
-        g_AnmManager->Draw(&laser->vm0);
+                laser->color = (laser->color & 0xff000000) | 0xffffff;
+                g_AnmManager->Draw(&laser->vm0);
 
-        laser->vm0.pos = origVm0Pos;
-        laser->vm0.rotation.z = origVm0RotZ;
-        laser->vm0.prevRotation.z = origVm0PrevRotZ;
-        laser->vm0.scale = origVm0Scale;
-        laser->vm0.prevScale = origVm0PrevScale;
+                laser->vm0.pos = origVm0Pos;
+                laser->vm0.rotation.z = origVm0RotZ;
+                laser->vm0.prevRotation.z = origVm0PrevRotZ;
+                laser->vm0.scale = origVm0Scale;
+                laser->vm0.prevScale = origVm0PrevScale;
+            },
+            [&](float x, float y, float scale) {
+                ZunVec3 origVm1Pos = laser->vm1.pos;
+                Float2 origVm1Scale = laser->vm1.scale;
+                Float2 origVm1PrevScale = laser->vm1.prevScale;
 
-        if ((drawStart < 16.0f || laser->speed == 0.0f) &&
-            (laser->hideWarning == 0 || laser->state != LASER_SPAWNING))
-        {
-            ZunVec3 origVm1Pos = laser->vm1.pos;
-            Float2 origVm1Scale = laser->vm1.scale;
-            Float2 origVm1PrevScale = laser->vm1.prevScale;
+                laser->vm1.pos.x = x + g_GameManager.arcadeRegionTopLeftPos.x;
+                laser->vm1.pos.y = y + g_GameManager.arcadeRegionTopLeftPos.y;
+                laser->vm1.pos.z = 0.05f;
+                laser->vm1.color.color = laser->vm0.color.color;
+                laser->vm1.flag6 = 1;
+                laser->vm1.color.color = (laser->vm1.color.color & 0xffffff) | 0xff000000;
+                laser->vm1.prevColor.color = laser->vm1.color.color;
+                laser->vm1.scale.x = laser->vm1.scale.y = scale;
+                laser->vm1.prevScale = laser->vm1.scale;
+                g_AnmManager->Draw(&laser->vm1);
 
-            laser->vm1.pos.x =
-                cosine * drawStart + drawPos.x + g_GameManager.arcadeRegionTopLeftPos.x;
-            laser->vm1.pos.y =
-                sine * drawStart + drawPos.y + g_GameManager.arcadeRegionTopLeftPos.y;
-            laser->vm1.pos.z = 0.05f;
-            laser->vm1.color.color = laser->vm0.color.color;
-            laser->vm1.flag6 = 1;
-            laser->vm1.color.color = (laser->vm1.color.color & 0xffffff) | 0xff000000;
-            laser->vm1.prevColor.color = laser->vm1.color.color;
-            laser->vm1.scale.x = laser->width / 10.0f * ((16.0f - drawStart) / 16.0f);
-            laser->vm1.scale.y = laser->vm1.scale.x;
-            if (laser->vm1.scale.y <= 0.0f)
-            {
-                laser->vm1.scale.x = laser->width / 10.0f;
-                laser->vm1.scale.y = laser->vm1.scale.x;
-            }
-            laser->vm1.prevScale = laser->vm1.scale;
-            g_AnmManager->Draw(&laser->vm1);
-
-            laser->vm1.pos = origVm1Pos;
-            laser->vm1.scale = origVm1Scale;
-            laser->vm1.prevScale = origVm1PrevScale;
-        }
+                laser->vm1.pos = origVm1Pos;
+                laser->vm1.scale = origVm1Scale;
+                laser->vm1.prevScale = origVm1PrevScale;
+            });
     }
+    lasersTiming.Stop();
+    TouhouCtr::Profiler::SectionScope itemsTiming(Ctr::Diagnostics::Section::ItemsDraw);
     g_ItemManager.OnDraw();
+    itemsTiming.Stop();
+    TouhouCtr::Profiler::SectionScope bulletsTiming(Ctr::Diagnostics::Section::BulletsDraw);
 
-    // Stable counting passes retain slot order within each blend/type/texture batch.
-    struct Entry
+    TouhouCtr::Profiler::SectionScope geometry(TouhouCtr::Profiler::FrameSection::Geometry);
+    TouhouCtr::SpriteOrder<MAX_BULLETS, 12, MAX_TEXTURES + 1> order;
+    SlotMask<MAX_BULLETS>::Cursor slots(arg->occupied);
+    for (unsigned slot = slots.Next(); slot < MAX_BULLETS; slot = slots.Next())
     {
-        u16 slot;
-        u16 group;
-    };
-    Entry active[MAX_BULLETS], byTexture[MAX_BULLETS];
-    u16 texture[MAX_BULLETS], ordered[MAX_BULLETS];
-    u16 groups[12]{};
-    int count = 0;
-    bool singleTexture = true;
-    for (unsigned word = 0; word < std::size(arg->occupied); ++word)
-    {
-        for (u32 bits = arg->occupied[word]; bits; bits &= bits - 1)
-        {
-            const unsigned slot = word * 32 + std::countr_zero(bits);
-            const auto &bullet = arg->bullets[slot];
-            const auto &vm = bullet.state == BULLET_DESPAWN ? bullet.sprites.spriteSpawnEffectDonut
-                                                           : bullet.sprites.spriteBullet;
-            const u16 group = vm.blendMode * 6 + bullet.sprites.collisionType;
-            const u16 tex = vm.sprite && unsigned(vm.sprite->sourceFileIndex) < MAX_TEXTURES ?
-                vm.sprite->sourceFileIndex + 1 : 0;
-            active[count] = {u16(slot), group};
-            texture[count++] = tex;
-            singleTexture &= tex == texture[0];
-            ++groups[group];
-        }
+        const auto &bullet = arg->bullets[slot];
+        const auto &sprites = bullet.payload->sprites;
+        const auto &vm = bullet.state == BULLET_DESPAWN ? sprites.spriteSpawnEffectDonut : sprites.spriteBullet;
+        const u16 group = vm.blendMode * 6 + sprites.collisionType;
+        const u16 tex = vm.sprite && unsigned(vm.sprite->sourceFileIndex) < MAX_TEXTURES ?
+            vm.sprite->sourceFileIndex + 1 : 0;
+        order.Add(slot, group, tex);
     }
-    auto offsets = [](auto &counts) {
-        u16 start = 0;
-        for (auto &size : counts)
-        {
-            const u16 next = start + size;
-            size = start;
-            start = next;
-        }
-    };
-    if (!count)
-        return CHAIN_CALLBACK_RESULT_CONTINUE;
-
-    // A single sheet is already in stable texture order.
-    const Entry *entries = active;
-    if (!singleTexture)
-    {
-        u16 textures[MAX_TEXTURES + 1]{};
-        for (i = 0; i < count; ++i)
-            ++textures[texture[i]];
-        offsets(textures);
-        for (i = 0; i < count; ++i)
-            byTexture[textures[texture[i]]++] = active[i];
-        entries = byTexture;
-    }
-    offsets(groups);
-    for (i = 0; i < count; ++i)
-        ordered[groups[entries[i].group]++] = entries[i].slot;
-    for (i = 0; i < count; ++i)
-        arg->bullets[ordered[i]].Draw();
+    // Keep the working set small and preserve the sorted sequence exactly.
+    ParticleStream stream;
+    order.Visit([&](unsigned slot) { stream.Append(arg->bullets[slot].PrepareDraw()); });
+    stream.Flush();
 
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
@@ -1560,24 +1490,22 @@ void BulletManager::StopBulletMovement()
 {
     ForEachActiveBullet(*this, [](Bullet *bullet) {
         bullet->velocity = ZunVec3(0.0f, 0.0f, 0.0f);
-        bullet->unused_ba4 = ZunVec3(0.0f, 0.0f, 0.0f);
-        bullet->angleVel = 0.0f;
-        bullet->accel = 0.0f;
         bullet->speed = 0.0f;
         bullet->spriteOffset = 0;
-        g_AnmManager->SetActiveSprite(&bullet->sprites.spriteBullet,
-                                      (i32)bullet->sprites.spriteBullet.baseSpriteIdx +
+        g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
+                                      (i32)bullet->payload->sprites.spriteBullet.baseSpriteIdx +
                                           (i32)bullet->spriteOffset);
     });
 }
 
 BulletCommand *Bullet::AddCommand(i32 command, i32 flag, u32 type)
 {
-    BulletCommand *bulletCommand = &this->commands[command];
+    BulletCommand *bulletCommand = &this->payload->commands[command];
     bulletCommand->type = type;
     bulletCommand->flag = flag;
     this->moreFlags |= type;
     this->curCmdIdx = 0;
+    commandBlocked = false;
     return bulletCommand;
 }
 

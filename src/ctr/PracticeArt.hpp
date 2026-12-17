@@ -1,5 +1,5 @@
 #pragma once
-#include <citro2d.h>
+#include <touhou_ctr/ScreenTypes.hpp>
 #include <string>
 
 namespace Ctr::PracticeArt

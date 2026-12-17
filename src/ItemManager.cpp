@@ -53,10 +53,6 @@ Item::Item()
 
 Item *ItemManager::SpawnItem(ZunVec3 *heading, i32 itemType, i32 state)
 {
-    Item *item;
-    i32 i;
-
-    item = &this->items[this->nextIndex];
     if (g_GameManager.GetPower() >= 128)
     {
         if (itemType == ITEM_POWER_SMALL || itemType == ITEM_POWER_BIG)
@@ -64,62 +60,42 @@ Item *ItemManager::SpawnItem(ZunVec3 *heading, i32 itemType, i32 state)
             itemType = ITEM_CHERRY;
         }
     }
-    for (i = 0; i < MAX_ITEMS; i++)
+    const unsigned slot = activeItems.Acquire(nextIndex);
+    if (slot == MAX_ITEMS)
+        return &items[MAX_ITEMS];
+
+    Item *item = &items[slot];
+    item->isInUse = 1;
+    item->prevPos = item->pos = *heading;
+    item->velocity.x = 0.0f;
+    item->velocity.y = -2.2f;
+    item->velocity.z = 0.0f;
+    item->itemType = itemType;
+    item->state = state;
+    item->timer = 0;
+    if (state == ITEM_STATE_MOVE_RANDOM)
     {
-        this->nextIndex++;
-
-        if (item->isInUse)
-        {
-            if (this->nextIndex >= MAX_ITEMS)
-            {
-                this->nextIndex = 0;
-                item = this->items;
-            }
-            else
-            {
-                item++;
-            }
-            continue;
-        }
-        if (this->nextIndex >= MAX_ITEMS)
-        {
-            this->nextIndex = 0;
-        }
-        item->isInUse = 1;
-        activeItems.Include(item - items);
-        item->prevPos = item->pos = *heading;
-        item->velocity.x = 0.0f;
-        item->velocity.y = -2.2f;
-        item->velocity.z = 0.0f;
-        item->itemType = itemType;
-        item->state = state;
-        item->timer = 0;
-        if (state == ITEM_STATE_MOVE_RANDOM)
-        {
-            item->targetPos.x = g_Rng.GetRandomFloatInRange(288.0f) + 48.0f;
-            item->targetPos.y = g_Rng.GetRandomFloatInRange(192.0f) - 64.0f;
-            item->targetPos.z = 0.0f;
-            item->velocity = item->pos;
-        }
-        else if (state == ITEM_STATE_AUTOCOLLECT2)
-        {
-            item->state = ITEM_STATE_AUTOCOLLECT;
-        }
-        else if (state == ITEM_STATE_DEFAULT2)
-        {
-            item->state = ITEM_STATE_DEFAULT;
-        }
-        g_AnmManager->SetAnmIdxAndExecuteScript(&item->sprite,
-                                                itemType + ANM_SCRIPT_BULLETS_ITEM_SPAWN_ARRAY);
-        item->sprite.color.color = 0xffffffff;
-        item->sprite.UpdatePrev();
-        item->sprite.zWriteDisable = 1;
-        item->autoCollect = 0;
-        item->isOnscreen = 1;
-        break;
+        item->targetPos.x = g_Rng.GetRandomFloatInRange(288.0f) + 48.0f;
+        item->targetPos.y = g_Rng.GetRandomFloatInRange(192.0f) - 64.0f;
+        item->targetPos.z = 0.0f;
+        item->velocity = item->pos;
     }
-
-    return i < MAX_ITEMS ? item : &this->items[MAX_ITEMS];
+    else if (state == ITEM_STATE_AUTOCOLLECT2)
+    {
+        item->state = ITEM_STATE_AUTOCOLLECT;
+    }
+    else if (state == ITEM_STATE_DEFAULT2)
+    {
+        item->state = ITEM_STATE_DEFAULT;
+    }
+    g_AnmManager->SetAnmIdxAndExecuteScript(&item->sprite,
+                                            itemType + ANM_SCRIPT_BULLETS_ITEM_SPAWN_ARRAY);
+    item->sprite.color.color = 0xffffffff;
+    item->sprite.UpdatePrev();
+    item->sprite.zWriteDisable = 1;
+    item->autoCollect = 0;
+    item->isOnscreen = 1;
+    return item;
 }
 
 void ItemManager::OnUpdate()
@@ -144,10 +120,10 @@ void ItemManager::OnUpdate()
     this->listTail = &this->listHead;
     this->listHead.next = NULL;
 
-    // Slots outside the range are unused. The end is reread so that items
-    // spawned during the loop are still visited in slot order.
-    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
+    // Read the mask after each item so newly spawned higher slots are visited.
+    for (i = activeItems.Next(0); i < MAX_ITEMS; i = activeItems.Next(i + 1))
     {
+        item = &items[i];
         if (!item->isInUse)
         {
             continue;
@@ -210,6 +186,7 @@ void ItemManager::OnUpdate()
         if (g_GameManager.arcadeRegionSize.y + 16.0f <= item->pos.y)
         {
             item->isInUse = 0;
+            activeItems.Exclude(i);
             g_GameManager.DecreaseSubrank(3);
             continue;
         }
@@ -504,6 +481,7 @@ void ItemManager::OnUpdate()
                 break;
             }
             item->isInUse = 0;
+            activeItems.Exclude(i);
             itemAcquired = TRUE;
             continue;
         }
@@ -519,7 +497,6 @@ void ItemManager::OnUpdate()
             this->listTail = item;
         }
     }
-    activeItems.Trim([&](unsigned slot) { return items[slot].isInUse; });
     if (itemAcquired)
     {
         g_SoundPlayer.PlaySoundByIdx(SOUND_ITEM_GET, 0);
@@ -531,8 +508,9 @@ void ItemManager::RemoveAllItems()
     Item *item;
     i32 i;
 
-    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
+    for (i = activeItems.Next(0); i < MAX_ITEMS; i = activeItems.Next(i + 1))
     {
+        item = &items[i];
         if (!item->isInUse)
         {
             continue;
@@ -548,8 +526,9 @@ void ItemManager::DespawnAllItems(i32 param_1)
     Item *item;
     i32 i;
 
-    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
+    for (i = activeItems.Next(0); i < MAX_ITEMS; i = activeItems.Next(i + 1))
     {
+        item = &items[i];
         if (item->isInUse == 0 || i == param_1)
         {
             continue;
@@ -575,8 +554,9 @@ void ItemManager::ActivateAllItems()
     Item *item;
     i32 i;
 
-    for (i = activeItems.first, item = items + i; (unsigned)i < activeItems.end; i++, item++)
+    for (i = activeItems.Next(0); i < MAX_ITEMS; i = activeItems.Next(i + 1))
     {
+        item = &items[i];
         if (item->isInUse != 1)
         {
             continue;
@@ -594,6 +574,7 @@ void ItemManager::ActivateAllItems()
 
 void ItemManager::OnDraw()
 {
+    ParticleStream stream;
     Item *item;
     i32 itemAlpha;
 
@@ -632,7 +613,8 @@ void ItemManager::OnDraw()
                 item->sprite.zWriteDisable = 1;
             }
         }
-        g_AnmManager->Draw(&item->sprite);
+        stream.Append(&item->sprite);
         item = item->next;
     }
+    stream.Flush();
 }

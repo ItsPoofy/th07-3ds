@@ -1,3 +1,4 @@
+#include <touhou_ctr/Log.hpp>
 #include "ctr/Menu.hpp"
 #include <memory>
 #include <sys/stat.h>
@@ -5,6 +6,7 @@
 #include "ReplayManager.hpp"
 
 #include "Chain.hpp"
+#include "Controller.hpp"
 #include "EffectManager.hpp"
 #include "EnemyManager.hpp"
 #include "FileSystem.hpp"
@@ -43,7 +45,7 @@ bool ReplayManager::PreparePlayback()
     const auto tag = file->stageReplayData[index]->unused_28;
     Ctr::Settings options = Ctr::settings;
     options.autoCollect = tag == StageReplayData::AlwaysCollect;
-    if ((tag & 0xff00ffffu) == ('R' | (1 << 8)))
+    if (file->stageReplayData[index]->HasPortSettings())
     {
         const unsigned flags = unsigned(tag) >> 16;
         options.autoCollect = flags & 1;
@@ -61,6 +63,13 @@ u32 ReplayManager::OnUpdateRng(ReplayManager *arg)
     {
         g_LastFrameGameInput = g_CurFrameGameInput;
         g_CurFrameGameInput = g_CurFrameRawInput;
+        // Consume the resume press before both dialogue processing and recording.
+        if (!g_Gui.HasCurrentMsgIdx() || !IS_PRESSED_RAW(TH_BUTTON_SHOOT))
+            arg->suppressDialogueShot = false;
+        else if (g_GameManager.isPaused)
+            arg->suppressDialogueShot = true;
+        if (arg->suppressDialogueShot)
+            g_CurFrameGameInput &= ~TH_BUTTON_SHOOT;
     }
     arg->replayEventFlags = 0;
     arg->rngSeed = g_Rng.seed;
@@ -129,6 +138,20 @@ u32 ReplayManager::OnUpdatePlaybackLowPrio(ReplayManager *arg)
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     }
 
+    if (arg->checkReplayEvents && arg->frameId > 0)
+    {
+        // Compare gameplay events after the player, enemies and items have updated.
+        // Pause and resume are local inputs.
+        const unsigned expected = arg->replayInputs[-1].inputKey & 0x7f;
+        const unsigned actual = arg->replayEventFlags & 0x7f;
+        if (expected != actual)
+        {
+            TouhouCtr::Log::Error("Replay mismatch: stage %d frame %d, expected events %02x, got %02x",
+                                  int(g_GameManager.currentStage), arg->frameId - 1, expected, actual);
+            arg->checkReplayEvents = false;
+        }
+    }
+
     if (g_Gui.HasCurrentMsgIdx() && g_Gui.IsDialogueSkippable() && arg->frameId % 3 != 2)
     {
         return CHAIN_CALLBACK_RESULT_RESTART_FROM_FIRST_JOB;
@@ -160,6 +183,7 @@ u32 ReplayManager::OnUpdatePlayback(ReplayManager *arg)
         return CHAIN_CALLBACK_RESULT_CONTINUE;
     }
     g_LastFrameGameInput = g_CurFrameGameInput;
+    arg->replayEventFlags = 0;
     g_CurFrameGameInput = arg->replayInputs->frameNum;
     arg->replayInputs = arg->replayInputs + 1;
     g_IsEighthFrameOfHeldInput = 0;
@@ -200,6 +224,7 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     StageReplayData *replayData;
 
     arg->stopped = false;
+    arg->suppressDialogueShot = false;
     arg->frameId = 0;
     arg->unused_40 = NULL;
     if (!arg->data)
@@ -465,6 +490,11 @@ ZunResult ReplayManager::AddedCallbackPlayback(ReplayManager *arg)
     g_GameManager.RegenerateGameIntegrityCsum();
     g_GameManager.globals->grazeInTotal = replayData->grazeInTotal;
     arg->replayInputs = replayData->replayInputs;
+    // OnUpdateRecord advances past a reserved zero entry before writing frame zero.
+    // Original PC replays and demos use their existing input layout.
+    arg->checkReplayEvents = replayData->HasPortSettings();
+    if (arg->checkReplayEvents && !arg->replayInputs->frameNum && !arg->replayInputs->inputKey)
+        ++arg->replayInputs;
     g_GameManager.powerItemCountForScore = replayData->powerItemCountForScore;
     g_GameManager.cherry = replayData->cherry + g_GameManager.globals->cherryStart;
     g_GameManager.cherryMax = replayData->cherryMax + g_GameManager.globals->cherryStart;

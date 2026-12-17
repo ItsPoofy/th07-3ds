@@ -166,7 +166,13 @@ struct GameManager
     void IncreaseSubrank(i32 amount);
     void InitializeRank();
     static void InitializeRngAndCsum();
-    i32 IsInBounds(f32 x, f32 y, f32 widthPx, f32 heightPx);
+    i32 IsInBounds(f32 x, f32 y, f32 widthPx, f32 heightPx) const
+    {
+        const float halfWidth = widthPx * 0.5f;
+        const float halfHeight = heightPx * 0.5f;
+        return !(halfWidth + x < 0.0f || x - halfWidth > 384.0f ||
+                 halfHeight + y < 0.0f || y - halfHeight > 448.0f);
+    }
     void ResetRegionsPos();
 
     static void DrawLoadingSprite();

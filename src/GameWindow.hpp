@@ -43,5 +43,6 @@ struct GameWindow
 
 extern GameWindow g_GameWindow;
 
-extern f32 g_RenderAlpha;
+// The 3DS renderer presents the most recent completed tick.
+inline constexpr f32 g_RenderAlpha = 1.0f;
 extern bool g_SuppressAnmAdvance;

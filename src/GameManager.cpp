@@ -78,31 +78,6 @@ void GameManager::ResetRegionsPos()
     this->playerMovementAreaSize.y = 416.0f;
 }
 
-i32 GameManager::IsInBounds(f32 x, f32 y, f32 widthPx, f32 heightPx)
-{
-    if (widthPx / 2.0f + x < 0.0f)
-    {
-        return 0;
-    }
-
-    if (x - widthPx / 2.0f > 384.0f)
-    {
-        return 0;
-    }
-
-    if (heightPx / 2.0f + y < 0.0f)
-    {
-        return 0;
-    }
-
-    if (y - heightPx / 2.0f > 448.0f)
-    {
-        return 0;
-    }
-
-    return 1;
-}
-
 i32 GameManager::CalcChecksum(u8 *address, i32 size)
 {
     i32 sum;
@@ -151,6 +126,16 @@ void GameManager::ExtendFromPoints()
 
 void GameManager::Pause()
 {
+    if (isInPauseMenu || isInRetryMenu || g_Supervisor.curState != SUPERVISOR_STATE_GAMEMANAGER)
+        return;
+    if (g_Gui.impl)
+    {
+        auto &msg = g_Gui.impl->msg;
+        if (g_Gui.impl->finishedStage || g_Gui.impl->transitionToScoreScreen ||
+            (msg.currentMsgIdx >= 0 && msg.curInstr && msg.curInstr->opcode == MSG_STAGERESULTS &&
+             msg.timer.GetCurrent() >= msg.curInstr->time))
+            return;
+    }
     this->isInPauseMenu = TRUE;
     g_GameManager.arcadeRegionTopLeftPos.x = 32.0f;
     g_GameManager.arcadeRegionTopLeftPos.y = 16.0f;
@@ -693,6 +678,7 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     arg->globals->pointItemsCollectedThisStage = 0;
     arg->globals->grazeInStage = 0;
     arg->isInPauseMenu = 0;
+    arg->isPaused = FALSE;
     arg->currentStage++;
     if (!g_GameManager.replay
         && !Ctr::Training::running

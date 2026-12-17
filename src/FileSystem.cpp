@@ -4,12 +4,26 @@
 #include "ctr/Menu.hpp"
 
 #include <cstdio>
+#include <optional>
 
 #include "GameErrorContext.hpp"
 #include "Supervisor.hpp"
 #include "pbg4/Pbg4Archive.hpp"
 
 u32 g_LastFileSize;
+
+namespace
+{
+std::optional<Ctr::AssetPack> basePack;
+std::optional<Ctr::AssetPack> englishPack;
+}
+
+void FileSystem::CloseAssetPacks()
+{
+    // SDL unmounts RomFS before C++ static destructors run.
+    englishPack.reset();
+    basePack.reset();
+}
 
 u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
 {
@@ -52,13 +66,15 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
         }
         if (Ctr::EffectiveSettings().english)
         {
-            static Ctr::AssetPack english(TH07_ASSET_ROOT "en/th07.pack");
-            if (auto *asset = english.Read(filename, g_LastFileSize))
+            if (!englishPack)
+                englishPack.emplace(TH07_ASSET_ROOT "en/th07.pack");
+            if (auto *asset = englishPack->Read(filename, g_LastFileSize))
                 return asset;
         }
-        static Ctr::AssetPack pack(TH07_ASSET_ROOT "th07.pack");
+        if (!basePack)
+            basePack.emplace(TH07_ASSET_ROOT "th07.pack");
         g_LastFileSize = 0;
-        return pack.Read(filename, g_LastFileSize);
+        return basePack->Read(filename, g_LastFileSize);
     }
     Supervisor::DebugPrint("%s Load ... \n", filepath);
     file = SDL_IOFromFile(filepath, "rb");

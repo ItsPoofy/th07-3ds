@@ -141,6 +141,7 @@ struct GuiMsgVm
     i32 framesElapsedDuringPause;
     AnmVm portraits[2];
     AnmVm dialogueLines[3];
+    int dialogueWidths[3];
     AnmVm introLines[2];
     u32 textColorsA[4];
     u32 textColorsB[4];

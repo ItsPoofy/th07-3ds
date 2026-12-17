@@ -60,12 +60,12 @@ void BombData::SpawnBombInvulnEffect(Player *player)
 {
     if (player->effect)
     {
-        player->effect->inUseFlag = 0;
+        g_EffectManager.ReleaseEffect(player->effect);
     }
 
     Effect *effect = g_EffectManager.SpawnSpecialEffect(25, &player->pos, 0, 1, 0xffffffff);
     effect->vm.interpStartTimes[4] = 0;
-    effect->vm.interpEndTimes[4] = player->invulnerabilityTimer;
+    effect->vm.SetInterpolationEnd(4, player->invulnerabilityTimer);
     effect->vm.easeModes[4] = 0;
     effect->vm.scaleInterpInitial = effect->vm.scale;
     effect->vm.scaleInterpFinal.x = 1.0f / 16.0f;

@@ -1,3 +1,4 @@
+#include <touhou_ctr/Log.hpp>
 #include "Selection.hpp"
 #include "AnmIdx.hpp"
 #include "AssetRoot.hpp"
@@ -131,20 +132,25 @@ bool Available(int player, int weapon)
     return true;
 }
 
-void Draw(C2D_Image image, float x, float y, float scale, float opacity)
+void Draw(TouhouCtr::ScreenImage image, float x, float y, float scale, float opacity)
 {
     if (opacity <= 0)
     {
         return;
     }
-    C2D_ImageTint tint;
-    C2D_AlphaImageTint(&tint, std::min(1.f, opacity));
-    C2D_DrawImageAt(image, x, y, 0, &tint, scale, scale);
+    if (scale == 1.f)
+    {
+        x = std::round(x);
+        y = std::round(y);
+    }
+    const TouhouCtr::Tint tint = TouhouCtr::Tint::Opacity(std::min(1.f, opacity));
+    Ctr::ScreenBatch::Blit(image, x, y, tint, scale, scale);
 }
 
 void Tile(int id, float center, float y, float scale = 1, float opacity = 1)
 {
-    Draw({&atlas, &tiles[id]}, center - tiles[id].width * scale / 2, y, scale, opacity);
+    const float left = center - tiles[id].width * scale / 2;
+    Draw({&atlas, &tiles[id]}, left, y, scale, opacity);
 }
 
 void Sprite(Renderer &renderer, int id, float center, float y, float scale, float opacity)
@@ -219,7 +225,7 @@ float Amount(Page threshold)
 }
 } // namespace
 
-bool Load(ScoreDat *scores)
+void LoadScores(ScoreDat *scores)
 {
     for (int d = 0; d < 6; ++d)
     {
@@ -246,15 +252,20 @@ bool Load(ScoreDat *scores)
             ResultScreen::FreeAllScores(&head);
         }
     }
-    return LoadArt();
 }
 
-bool LoadArt()
+bool ArtLoaded()
+{
+    return atlas.data != nullptr;
+}
+
+static bool LoadArt()
 {
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_LOCALIZED("selection.bin"), "rb"),
                                                   fclose);
     if (!file)
     {
+        TouhouCtr::Log::Error("Cannot open selection.bin");
         return false;
     }
     for (auto &tile : tiles)
@@ -262,6 +273,7 @@ bool LoadArt()
         u16 box[4];
         if (fread(box, sizeof(box), 1, file.get()) != 1)
         {
+            TouhouCtr::Log::Error("Short selection.bin header");
             return false;
         }
         const auto [x, y, w, h] = box;
@@ -269,15 +281,23 @@ bool LoadArt()
     }
     if (!C3D_TexInit(&atlas, 1024, 512, GPU_RGBA4))
     {
+        TouhouCtr::Log::Error("Selection texture allocation failed");
         return false;
     }
     if (fread(atlas.data, atlas.size, 1, file.get()) != 1)
     {
         Close();
+        TouhouCtr::Log::Error("Short selection.bin pixels");
         return false;
     }
     C3D_TexFlush(&atlas);
-    return PracticeArt::Load();
+    C3D_TexSetFilter(&atlas, GPU_LINEAR, GPU_LINEAR);
+    if (!PracticeArt::Load())
+    {
+        Close();
+        return false;
+    }
+    return true;
 }
 
 void Close()
@@ -319,6 +339,11 @@ bool Capture(MainMenu &menu)
     }
     titleOpacity = 0;
     const auto next = Training::Choosing() ? Mode : PageFor(menu.menuState);
+    if (next != None && !ArtLoaded() && !LoadArt())
+    {
+        menu.SetMenuState(MENU_STATE_PRE_INPUT);
+        return false;
+    }
     if (next == Mode)
     {
         selectedMode = Training::ModeIndex();
@@ -561,21 +586,22 @@ void DrawTop(Renderer &renderer)
 {
     const float characters = Amount(Character);
     const float weapons = Amount(Shot);
-    C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(9, 4, 28, 89));
+    Ctr::ScreenBatch::Solid(0, 0, 0, 400, 240, TouhouCtr::Rgba(9, 4, 28, 89));
+    constexpr int descriptionTop = 107;
     const float mode = Amount(Mode) - Amount(Difficulty);
     const float practice = Training::Custom() ? Amount(Practice) : 0;
     if (mode > 0)
     {
         const float x = 200 + (previous == None ? 400 : -400) * (1 - mode);
         PracticeArt::Image(selectedMode ? "title1" : "title0", x, 5, mode);
-        PracticeArt::Image(selectedMode ? "desc1" : "desc0", x, 114, mode);
-        PracticeArt::Image(selectedMode ? "note1" : "note0", x, 143, mode);
+        PracticeArt::Image(selectedMode ? "desc1" : "desc0", x, descriptionTop, mode);
+        PracticeArt::Image(selectedMode ? "note1" : "note0", x, descriptionTop + 29, mode);
     }
     if (characters > 0)
     {
-        const auto dark = C2D_Color32(11, 3, 27, int(172 * characters));
-        const auto clear = C2D_Color32(11, 3, 27, 0);
-        C2D_DrawRectangle(0, 0, 0, 310, 240, dark, clear, dark, clear);
+        const auto dark = TouhouCtr::Rgba(11, 3, 27, int(172 * characters));
+        const auto clear = TouhouCtr::Rgba(11, 3, 27, 0);
+        Ctr::ScreenBatch::Rectangle(0, 0, 0, 310, 240, dark, clear, dark, clear);
         const float cx = 328 + 200 * (1 - characters) - 240 * practice;
         for (int i = 0; i < 3; ++i)
         {
@@ -604,11 +630,11 @@ void DrawTop(Renderer &renderer)
         if (Training::Custom() && !Training::DifficultyUnlocked(id))
         {
             PracticeArt::Image("lockedTitle", x, 5, titleAlpha * .52f, scale);
-            PracticeArt::Image("lockedDesc", 200 + incoming, 107, descAlpha * .52f);
+            PracticeArt::Image("lockedDesc", 200 + incoming, descriptionTop, descAlpha * .52f);
             return;
         }
         Tile(id * 3, x, 5, scale, titleAlpha);
-        Tile(id * 3 + 1, 200 + incoming, 107, 1, descAlpha);
+        Tile(id * 3 + 1, 200 + incoming, descriptionTop, 1, descAlpha);
     };
     if (flip < 1)
     {
@@ -637,7 +663,7 @@ void DrawBottom(Renderer &renderer)
     const float difficultyX = 160 + 320 * (1 - Amount(Difficulty) - characters);
     // Keep the committed shot character during the return slide, even if the cursor moves.
     const float swap = g_GameManager.character == CHAR_MARISA ? weapons : 0.f;
-    C2D_DrawRectSolid(0, 0, 0, 320, 240, C2D_Color32(9, 4, 28, 140));
+    Ctr::ScreenBatch::Solid(0, 0, 0, 320, 240, TouhouCtr::Rgba(9, 4, 28, 140));
     if (mode > 0)
     {
         const float x = 160 + (previous == None ? 320 : -320) * (1 - mode);
@@ -698,21 +724,21 @@ void DrawBottom(Renderer &renderer)
             const float opacity = enabled ? 1.f : .35f;
             Tile(19 + i * 2, x, 0, 1, opacity * ((48 + 207 * weight) / 255));
             const int strength = int((78 + 98 * weight) * opacity * characters * (1 - practice));
-            const u32 colors[] = {C2D_Color32(111, 6, 52, strength),
-                                  C2D_Color32(196, 146, 36, strength),
-                                  C2D_Color32(25, 53, 112, strength)};
-            const auto edge = C2D_Color32(12, 6, 32, 0);
+            const u32 colors[] = {TouhouCtr::Rgba(111, 6, 52, strength),
+                                  TouhouCtr::Rgba(196, 146, 36, strength),
+                                  TouhouCtr::Rgba(25, 53, 112, strength)};
+            const auto edge = TouhouCtr::Rgba(12, 6, 32, 0);
             // Share column boundaries and keep the backdrop out of the bottom row.
             const float left = std::round(x - 160.f / 3);
             const float width = std::round(x + 160.f / 3) - left;
             const float visible = characters * (1 - practice);
             const int alpha = int(255 * visible);
             const float light = enabled ? 1 + weight : 1;
-            const u32 foot[] = {C2D_Color32(46 * light, 4 * light, 21 * light, alpha),
-                                C2D_Color32(73 * light, 51 * light, 9 * light, alpha),
-                                C2D_Color32(10 * light, 22 * light, 48 * light, alpha)};
-            C2D_DrawRectangle(left, 151, 0, width, 62, edge, edge, colors[i], colors[i]);
-            C2D_DrawRectangle(left, 213, 0, width, 27, colors[i], colors[i], foot[i], foot[i]);
+            const u32 foot[] = {TouhouCtr::Rgba(46 * light, 4 * light, 21 * light, alpha),
+                                TouhouCtr::Rgba(73 * light, 51 * light, 9 * light, alpha),
+                                TouhouCtr::Rgba(10 * light, 22 * light, 48 * light, alpha)};
+            Ctr::ScreenBatch::Rectangle(left, 151, 0, width, 62, edge, edge, colors[i], colors[i]);
+            Ctr::ScreenBatch::Rectangle(left, 213, 0, width, 27, colors[i], colors[i], foot[i], foot[i]);
             Sprite(renderer, ANM_OFFSET_TITLE_6 + i, x, 208, .41f,
                    opacity * ((128 + 127 * weight) / 255));
         }
@@ -739,7 +765,7 @@ void DrawBottom(Renderer &renderer)
             const bool enabled = i < StageCount();
             const int alpha = int(255 * practice * (enabled ? (stage == i ? 1 : .55f) : .28f));
             PracticeArt::Text("STAGE " + std::to_string(i + 1), center, 45 + i * 24, 155, 0,
-                              C2D_Color32(255, 255, enabled && stage == i ? 128 : 255, alpha));
+                              TouhouCtr::Rgba(255, 255, enabled && stage == i ? 128 : 255, alpha));
         }
     }
     Sprite(renderer, ANM_OFFSET_TITLE_7, difficultyX, PromptTop, PromptScale, difficulty);
@@ -754,7 +780,7 @@ void DrawBottom(Renderer &renderer)
     if (prompt)
     {
         const float t = Ease(promptFrame + 1, 9);
-        C2D_DrawRectSolid(0, 0, 0, 320, 240, C2D_Color32(0, 0, 0, int(217 * t)));
+        Ctr::ScreenBatch::Solid(0, 0, 0, 320, 240, TouhouCtr::Rgba(0, 0, 0, int(217 * t)));
         const auto choice = [t](const char *name, float center, float y, bool selected,
                                 float opacity) {
             const auto image = HudImage(name);
@@ -763,8 +789,9 @@ void DrawBottom(Renderer &renderer)
                 return;
             }
             const float scale = selected ? 1.08f : 1.f;
-            Draw(image, center - image.subtex->width * scale / 2, y - (selected ? 2 : 0), scale,
-                 opacity * t);
+            // Odd-width glyphs land on texel boundaries when centered at half pixels.
+            const float left = center - image.subtex->width * scale / 2;
+            Draw(image, left, y - (selected ? 2 : 0), scale, opacity * t);
         };
         choice("Are you sure?", 160, 76, false, 1);
         choice("Yes", 100, 128, yes, yes ? 1 : .7f);

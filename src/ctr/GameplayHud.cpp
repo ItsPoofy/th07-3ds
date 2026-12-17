@@ -5,10 +5,12 @@
 #include "GameManager.hpp"
 #include "Gui.hpp"
 #include "Menu.hpp"
-#include "PortraitBlend.hpp"
+#include <touhou_ctr/PortraitBlend.hpp>
 #include "Renderer.hpp"
 #include <touhou_ctr/TiledTexture.hpp>
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -17,6 +19,30 @@ namespace Ctr::Hud
 {
 namespace
 {
+template <size_t N>
+void FormatScore(char (&text)[N], unsigned value, unsigned continues)
+{
+    static_assert(N >= 21);
+    char *end = std::to_chars(text, text + 10, value).ptr;
+    const int padding = 8 - int(end - text);
+    if (padding > 0)
+    {
+        std::memmove(text + padding, text, end - text);
+        std::memset(text, '0', padding);
+        end += padding;
+    }
+    *std::to_chars(end, text + N - 1, continues).ptr = 0;
+}
+
+template <size_t N>
+void FormatPair(char (&text)[N], int value, int limit)
+{
+    static_assert(N >= 24);
+    char *end = std::to_chars(text, text + 11, value).ptr;
+    *end++ = '/';
+    *std::to_chars(end, text + N - 1, limit).ptr = 0;
+}
+
 constexpr const char *players[] = {"hud:博麗霊夢", "hud:霧雨魔理沙", "hud:十六夜咲夜"};
 constexpr const char *playerTitles[] = {"hud:楽園の素敵な巫女", "hud:普通の黒魔術師", "hud:紅魔館のメイド"};
 constexpr const char *difficulties[] = {"hud:Easy", "hud:Normal", "hud:Hard", "hud:Lunatic",
@@ -29,19 +55,20 @@ struct Encounter
     const char *title;
     int portrait;
     int cards;
+    int lastCardId;
 };
 // Pairs follow Gui::CopyEnemyNameTexture. Stage 4's three alternative second cards
 // occupy one phase. Cirno and Alice only use their midboss card on Hard/Lunatic.
 // Both Frost Columns scripts select stage 1 face 3. Letty uses faces 0 through 2.
 constexpr Encounter encounters[] = {
-    {"hud:チルノ", "hud:氷の妖精", 3, 1}, {"hud:レティ", "hud:冬の忘れ物", 0, 2},
-    {"hud:橙", "hud:凶兆の黒猫", 0, 1}, {"hud:橙", "hud:凶兆の黒猫", 0, 3},
-    {"hud:アリス", "hud:七色の人形使い", 0, 1}, {"hud:アリス", "hud:七色の人形使い", 0, 4},
-    {"hud:リリーホワイト", "hud:春の忘れ物", -1, 0}, {"hud:プリズムリバー", "hud:騒霊三姉妹", 0, 4},
-    {"hud:魂魄妖夢", "hud:半分幻の庭師", 0, 1}, {"hud:魂魄妖夢", "hud:半分幻の庭師", 0, 4},
-    {"hud:魂魄妖夢", "hud:半分幻の庭師", 0, 1}, {"hud:西行寺幽々子", "hud:幽冥楼閣の亡霊少女", 2, 6},
-    {"hud:橙", "hud:凶兆の黒猫", 0, 2}, {"hud:八雲藍", "hud:すきま妖怪の式の式", 4, 10},
-    {"hud:八雲藍", "hud:すきま妖怪の式の式", 0, 2}, {"hud:八雲紫", "hud:神隠しの主犯", 2, 11}
+    {"hud:チルノ", "hud:氷の妖精", 3, 1, 1}, {"hud:レティ", "hud:冬の忘れ物", 0, 2, 9},
+    {"hud:橙", "hud:凶兆の黒猫", 0, 1, 13}, {"hud:橙", "hud:凶兆の黒猫", 0, 3, 25},
+    {"hud:アリス", "hud:七色の人形使い", 0, 1, 27}, {"hud:アリス", "hud:七色の人形使い", 0, 4, 43},
+    {"hud:リリーホワイト", "hud:春の忘れ物", -1, 0, -1}, {"hud:プリズムリバー", "hud:騒霊三姉妹", 0, 4, 67},
+    {"hud:魂魄妖夢", "hud:半分幻の庭師", 0, 1, 71}, {"hud:魂魄妖夢", "hud:半分幻の庭師", 0, 4, 87},
+    {"hud:魂魄妖夢", "hud:半分幻の庭師", 0, 1, 91}, {"hud:西行寺幽々子", "hud:幽冥楼閣の亡霊少女", 2, 6, 115},
+    {"hud:橙", "hud:凶兆の黒猫", 0, 2, 117}, {"hud:八雲藍", "hud:すきま妖怪の式の式", 4, 10, 127},
+    {"hud:八雲藍", "hud:すきま妖怪の式の式", 0, 2, 129}, {"hud:八雲紫", "hud:神隠しの主犯", 2, 11, 140}
 };
 int enemyIndex = 0;
 int restingFace[2]{};
@@ -50,25 +77,32 @@ float dialoguePanel = 0;
 int cards = 0;
 int fade = 0;
 int lives = 0;
+bool finalSpellEnded = false;
+constexpr int prismriverBoss = ENEMY_NAME_PRISMRIVER_BOSS_ST4 - ENEMY_NAME_CIRNO_MBOSS_ST1;
+constexpr int trioPortrait = 9;
 constexpr int battleOpacity = 144;
 constexpr int hidden = 13;
 constexpr int faceBase[] = {ANM_SPRITE_FACE_PORTRAIT_ARRAY, ANM_OFFSET_FACE_STAGE};
-CtrPortraitBlend<hidden + 1> expressions[2];
+TouhouCtr::PortraitBlend<hidden + 1> expressions[2];
 int portraitAlpha[2] = {battleOpacity, battleOpacity};
 
 
-void Image(C2D_Image image, float x, float y, float sx = 1, float sy = 1, int alpha = 255)
+void Image(TouhouCtr::ScreenImage image, float x, float y, float sx = 1, float sy = 1, int alpha = 255)
 {
     if (!image.subtex || !alpha)
     {
         return;
     }
-    C2D_ImageTint tint;
-    C2D_PlainImageTint(&tint, C2D_Color32(255, 255, 255, alpha), 1);
-    C2D_DrawImageAt(image, x, y, 0, &tint, sx, sy);
+    if (sx == 1.f && sy == 1.f)
+    {
+        x = std::round(x);
+        y = std::round(y);
+    }
+    const u32 color = TouhouCtr::Rgba(255, 255, 255, alpha);
+    ScreenBatch::Image(image, x, y, color, sx, sy);
 }
 
-void Crop(C2D_Image image, int u, int v, int w, int h, float x, float y,
+void Crop(TouhouCtr::ScreenImage image, int u, int v, int w, int h, float x, float y,
           float sx = 1, float sy = 1, int alpha = 255)
 {
     if (!image.subtex)
@@ -94,14 +128,22 @@ void Center(const char *key, int x, int y, int alpha = 255)
     }
 }
 
+static Tex3DS_SubTexture digitRegions[10];
+static C3D_Tex *digitSheet;
+
+static void Digit(unsigned digit, float x, float y, float sx, float sy, int alpha)
+{
+    if (digitSheet && digit < std::size(digitRegions))
+        Image({digitSheet, &digitRegions[digit]}, x, y, sx, sy, alpha);
+}
+
 void Figures(const char *text, float x, float y, float scale = 1, int alpha = 255)
 {
-    const auto digits = HudImage("figures");
     for (; *text; ++text, x += scale * 14)
     {
         if (*text >= '0' && *text <= '9')
         {
-            Crop(digits, (*text - '0') * 16, 0, 16, 16, x, y, scale, scale, alpha);
+            Digit(*text - '0', x, y, scale, scale, alpha);
         }
         else if (*text == '/' || *text == '.')
         {
@@ -135,6 +177,21 @@ void UpdatePortrait(int side)
     const auto &face = msg.portraits[side];
     const auto &spell = side ? g_Gui.impl->enemySpellcardPortrait : g_Gui.impl->bombSpellcardPortrait;
     int targetAlpha = settings.mode == TopOnly ? 199 : battleOpacity;
+    const bool sisters = side == 1 && enemyIndex == prismriverBoss;
+    if (sisters && msg.currentMsgIdx < 0)
+    {
+        // face_04_00 has three expressions per sister, then the group.
+        // During a two-sister entrance or exit, hold the previous portrait
+        // until the solo or trio is established. There is no pair artwork.
+        switch (VisiblePrismriverSisters())
+        {
+        case 0: restingFace[side] = hidden; break;
+        case 1: restingFace[side] = 0; break; // Lunasa
+        case 2: restingFace[side] = 3; break; // Merlin
+        case 4: restingFace[side] = 6; break; // Lyrica
+        case 7: restingFace[side] = trioPortrait; break;
+        }
+    }
     int expression = restingFace[side];
     const AnmLoadedSprite *sprite = nullptr;
     if (msg.currentMsgIdx >= 0 && face.visible && face.sprite)
@@ -153,7 +210,10 @@ void UpdatePortrait(int side)
         {
             if (sprite == g_AnmManager->GetSprite(faceBase[side] + i))
             {
-                expression = i;
+                // A spell cut-in can start before its performers enter.
+                // Only use an expression belonging to the current lineup.
+                if (!sisters || msg.currentMsgIdx >= 0 || i / 3 == restingFace[side] / 3)
+                    expression = i;
                 if (sprite == face.sprite && msg.currentMsgIdx >= 0 && face.visible)
                     restingFace[side] = i;
                 break;
@@ -292,17 +352,34 @@ void Name(const char *name, const char *title, bool boss, int alpha)
     const float left = boss ? 303.f : 0.f;
     const float center = left + 48.5f;
     // Match the two vertical gradients from TH06's front.anm.
-    const u32 top = boss ? C2D_Color32(0, 48, 184, alpha * 189 / 255)
-                         : C2D_Color32(187, 0, 0, alpha * 189 / 255);
-    const u32 middle = boss ? C2D_Color32(0, 24, 94, alpha * 109 / 255)
-                            : C2D_Color32(106, 0, 0, alpha * 109 / 255);
-    const u32 bottom = boss ? C2D_Color32(0, 18, 70, alpha * 70 / 255)
-                            : C2D_Color32(70, 0, 0, alpha * 70 / 255);
-    C2D_DrawRectangle(left, 176, 0, 97, 30, top, top, middle, middle);
-    C2D_DrawRectangle(left, 206, 0, 97, 34, middle, middle, bottom, bottom);
+    const u32 top = boss ? TouhouCtr::Rgba(0, 48, 184, alpha * 189 / 255)
+                         : TouhouCtr::Rgba(187, 0, 0, alpha * 189 / 255);
+    const u32 middle = boss ? TouhouCtr::Rgba(0, 24, 94, alpha * 109 / 255)
+                            : TouhouCtr::Rgba(106, 0, 0, alpha * 109 / 255);
+    const u32 bottom = boss ? TouhouCtr::Rgba(0, 18, 70, alpha * 70 / 255)
+                            : TouhouCtr::Rgba(70, 0, 0, alpha * 70 / 255);
+    ScreenBatch::Rectangle(left, 176, 0, 97, 30, top, top, middle, middle);
+    ScreenBatch::Rectangle(left, 206, 0, 97, 34, middle, middle, bottom, bottom);
     CardLine(title, center, 195, alpha);
     CardLine(name, center, 219, alpha);
 }
+}
+
+void BuildDigitRegions()
+{
+    const auto digits = HudImage("figures");
+    digitSheet = digits.subtex ? digits.tex : nullptr;
+    if (!digitSheet)
+        return;
+    for (unsigned i = 0; i < std::size(digitRegions); ++i)
+    {
+        auto &region = digitRegions[i];
+        region = *digits.subtex;
+        region.width = region.height = 16;
+        region.left += float(i * 16) / digitSheet->width;
+        region.right = region.left + 16.f / digitSheet->width;
+        region.bottom = region.top - 16.f / digitSheet->height;
+    }
 }
 
 void PortraitInterrupt(int side, int interrupt)
@@ -341,6 +418,7 @@ void SetEnemy(int sprite)
         cards = 0;
     }
     lives = 0;
+    finalSpellEnded = false;
     fade = 0;
     ResetBar();
 }
@@ -396,10 +474,8 @@ void Update()
         dialogueOpacity[0] = dialogueOpacity[1] = 255;
     const bool present = (g_Gui.bossPresent || speaking) && !g_Gui.impl->finishedStage;
     fade = std::clamp(fade + (present ? 1 : -1), 0, 60);
-    if (g_Gui.bossPresent)
-    {
-        lives = std::max(0, int(g_Gui.bossLifeMarkers));
-    }
+    // The original stars count reserves. Include the active life until the outro.
+    lives = g_Gui.bossPresent && !finalSpellEnded ? std::max(0, int(g_Gui.bossLifeMarkers)) + 1 : 0;
 }
 
 void DrawReturn(bool top, float left, float width)
@@ -415,17 +491,16 @@ void DrawReturn(bool top, float left, float width)
             memcpy(key + 9, text, 3);
             auto image = HudImage(key);
             if (!image.subtex) continue;
-            C2D_ImageTint tint;
-            C2D_PlainImageTint(&tint, active ? C2D_Color32(255,255,128,alpha)
-                                              : C2D_Color32(255,255,255,alpha), .5f);
             const float scale = advance / 14;
-            const float w = image.subtex->width * scale, h = image.subtex->height * scale;
-            C2D_DrawImageAt(image, x + (advance - w) * .5f, y - h * .5f, 0, &tint, scale, scale);
+            const float left = x + (advance - image.subtex->width * scale) * .5f;
+            const float topY = y - image.subtex->height * scale * .5f;
+            const u32 color = TouhouCtr::Rgba(255, 255, active ? 128 : 255, alpha);
+            ScreenBatch::Image(image, left, topY, color, scale, scale, active ? 128 : 255);
         }
     };
     if (top)
     {
-        C2D_DrawRectSolid(left,96,0,width,48,C2D_Color32(0,0,0,150*alpha/255));
+        ScreenBatch::Solid(left,96,0,width,48,TouhouCtr::Rgba(0,0,0,150*alpha/255));
         const int seconds = (Training::remaining + 59) / 60;
         char number[4];
         snprintf(number,sizeof(number),"%d",seconds);
@@ -441,7 +516,7 @@ void DrawReturn(bool top, float left, float width)
         caption("秒後に設定画面へ戻ります", center + strlen(number)*advance*.5f, 120, advance, false);
         return;
     }
-    C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,217*alpha/255));
+    ScreenBatch::Solid(0,0,0,320,240,TouhouCtr::Rgba(0,0,0,217*alpha/255));
     if (EffectiveSettings().english)
     {
         const char *choices[] = {"Retry Spell Card", "Practice Settings", "Return to Title"};
@@ -454,21 +529,31 @@ void DrawReturn(bool top, float left, float width)
         caption(labels[i],160,84+i*40,18,Training::returnChoice==i);
 }
 
+void BeginSpell(int cardId)
+{
+    finalSpellEnded = false;
+    // Script IDs also identify the phase when practice skips earlier spells.
+    const auto &boss = encounters[enemyIndex];
+    const int variants = g_GameManager.currentStage >= EXTRASTAGE ? 1 : 4;
+    cards = std::clamp((boss.lastCardId - cardId) / variants, 0, std::max(0, boss.cards - 1));
+    if (cardId >= 48 && cardId <= 59)
+        cards = 2; // All three Prismriver routes have two more spells.
+}
+
 void EndSpell()
 {
-    if (cards > 0)
-    {
-        --cards;
-    }
+    finalSpellEnded = cards == 0;
+    if (finalSpellEnded)
+        lives = 0;
 }
 
 static void Divider(int x, int y, int alpha, int width = 97)
 {
-    const auto clear = C2D_Color32(236, 173, 204, 0);
-    const auto center = C2D_Color32(245, 206, 216, alpha * 3 / 5);
+    const auto clear = TouhouCtr::Rgba(236, 173, 204, 0);
+    const auto center = TouhouCtr::Rgba(245, 206, 216, alpha * 3 / 5);
     const int half = width / 2;
-    C2D_DrawRectangle(x, y, 0, half, 1, clear, center, clear, center);
-    C2D_DrawRectangle(x + half, y, 0, width - half, 1, center, clear, center, clear);
+    ScreenBatch::Rectangle(x, y, 0, half, 1, clear, center, clear, center);
+    ScreenBatch::Rectangle(x + half, y, 0, width - half, 1, center, clear, center, clear);
 }
 
 static void TopColumn(Renderer &renderer, int side, const char *title, const char *name,
@@ -476,9 +561,9 @@ static void TopColumn(Renderer &renderer, int side, const char *title, const cha
 {
     const int x = side ? 303 : 0;
     Portrait(renderer, side, alpha);
-    const auto shade = C2D_Color32(21, 12, 32, alpha * 2 / 3);
-    const auto base = C2D_Color32(16, 9, 27, alpha * 4 / 5);
-    C2D_DrawRectangle(x, 136, 0, 97, 104, shade, shade, base, base);
+    const auto shade = TouhouCtr::Rgba(21, 12, 32, alpha * 2 / 3);
+    const auto base = TouhouCtr::Rgba(16, 9, 27, alpha * 4 / 5);
+    ScreenBatch::Rectangle(x, 136, 0, 97, 104, shade, shade, base, base);
     Divider(x, 136, alpha);
     CardLine(title, x + 48.5f, 147.5f, alpha);
     const auto label = HudImage(name);
@@ -506,26 +591,24 @@ static void TopColumn(Renderer &renderer, int side, const char *title, const cha
 static void SideValue(int value, int right, int centerY, int width, float scale)
 {
     char text[16];
-    snprintf(text, sizeof(text), "%d", value);
+    *std::to_chars(text, text + sizeof(text) - 1, value).ptr = 0;
     const int count = int(strlen(text));
     const float step = std::min(14 * scale, float(width) / count);
-    const auto digits = HudImage("figures");
     for (int i = 0; i < count; ++i)
     {
-        Crop(digits, (text[i] - '0') * 16, 0, 16, 16, right - step * (count - i),
-             centerY - 8 * scale, step / 14, scale);
+        Digit(text[i] - '0', right - step * (count - i), centerY - 8 * scale, step / 14, scale, 255);
     }
 }
 
 static void DrawCherryBar(float x, float y, float width, float height, int value)
 {
-    C2D_DrawRectSolid(x, y, 0, width, height, C2D_Color32(57, 31, 56, 255));
+    ScreenBatch::Solid(x, y, 0, width, height, TouhouCtr::Rgba(57, 31, 56, 255));
     if (value > 0)
     {
-        const auto left = C2D_Color32(226, 98, 167, 255);
-        const auto right = C2D_Color32(255, 219, 239, 255);
+        const auto left = TouhouCtr::Rgba(226, 98, 167, 255);
+        const auto right = TouhouCtr::Rgba(255, 219, 239, 255);
         const float filled = std::max(1.f, width * value / 50000);
-        C2D_DrawRectangle(x, y, 0, filled, height, left, right, left, right);
+        ScreenBatch::Rectangle(x, y, 0, filled, height, left, right, left, right);
     }
 }
 
@@ -536,9 +619,9 @@ static void DrawTopStats()
     const int cherry = std::clamp(int(game.cherryPlus - stats.cherryStart), 0, 50000);
     Divider(0, 212, 255);
     Image(HudImage("hud:Cherry"), 7, 214, .71f, .75f);
-    const auto pink = C2D_Color32(255, 202, 235, 255);
-    C2D_DrawRectSolid(49, 220, 0, 5, 1, pink);
-    C2D_DrawRectSolid(51, 218, 0, 1, 5, pink);
+    const auto pink = TouhouCtr::Rgba(255, 202, 235, 255);
+    ScreenBatch::Solid(49, 220, 0, 5, 1, pink);
+    ScreenBatch::Solid(51, 218, 0, 1, 5, pink);
     SideValue(cherry, 89, 221, 34, .75f);
     DrawCherryBar(8, 231, 81, 4, cherry);
 
@@ -547,13 +630,38 @@ static void DrawTopStats()
     const int target = int(stats.nextNeededPointItemsForExtend);
     Crop(HudImage("panel"), 0, 176, 64, 16, 310, 215, .75f, .75f);
     SideValue(points, 392, 221, 34, .75f);
-    C2D_DrawRectSolid(311, 231, 0, 81, 4, C2D_Color32(37, 35, 70, 255));
+    ScreenBatch::Solid(311, 231, 0, 81, 4, TouhouCtr::Rgba(37, 35, 70, 255));
     if (target > 0 && points > 0 && stats.extendsFromPointItems >= 0)
     {
         const float filled = std::clamp(81.f * points / target, 1.f, 81.f);
-        const auto left = C2D_Color32(106, 145, 238, 255);
-        const auto right = C2D_Color32(216, 233, 255, 255);
-        C2D_DrawRectangle(311, 231, 0, filled, 4, left, right, left, right);
+        const auto left = TouhouCtr::Rgba(106, 145, 238, 255);
+        const auto right = TouhouCtr::Rgba(216, 233, 255, 255);
+        ScreenBatch::Rectangle(311, 231, 0, filled, 4, left, right, left, right);
+    }
+}
+
+static void DrawPanelPattern(int x, int width)
+{
+    // The 97-pixel sidebars stretch only their last column by one pixel.
+    const int whole = width == 97 ? 64 : width;
+    if (auto *tile = HudPattern())
+    {
+        const Tex3DS_SubTexture fill{u16(whole), 240, 0, 8, whole / 32.f, .5f};
+        Image({tile, &fill}, x, 0);
+        if (whole != width)
+        {
+            const Tex3DS_SubTexture edge{32, 240, 0, 8, 1, .5f};
+            Image({tile, &edge}, x + whole, 0, (width - whole) / 32.f, 1);
+        }
+        return;
+    }
+    const auto panel = HudImage("panel");
+    for (int y = 0; y < 240; y += 32)
+    {
+        for (int dx = 0; dx < whole; dx += 32)
+            Crop(panel, 0, 224, 32, 32, x + dx, y);
+        if (whole != width)
+            Crop(panel, 0, 224, 32, 32, x + whole, y, (width - whole) / 32.f, 1);
     }
 }
 
@@ -565,15 +673,8 @@ void DrawSides(Renderer &renderer)
     {
         for (int x : {0, 303})
         {
-            for (int y = 0; y < 240; y += 32)
-            {
-                for (int tile = 0; tile < 3; ++tile)
-                {
-                    Crop(HudImage("panel"), 0, 224, 32, 32, x + tile * 32, y,
-                         tile == 2 ? 33.f / 32 : 1.f, 1);
-                }
-            }
-            C2D_DrawRectSolid(x, 0, 0, 97, 240, C2D_Color32(17, 9, 27, 173));
+            DrawPanelPattern(x, 97);
+            ScreenBatch::Solid(x, 0, 0, 97, 240, TouhouCtr::Rgba(17, 9, 27, 173));
             Divider(x, 25, 255);
         }
         if (!game.globals || !g_Gui.impl || !g_AnmManager)
@@ -595,17 +696,8 @@ void DrawSides(Renderer &renderer)
         }
         return;
     }
-    const auto panel = HudImage("panel");
     for (int x : {0, 303})
-    {
-        for (int y = 0; y < 240; y += 32)
-        {
-            for (int tile = 0; tile < 3; ++tile)
-            {
-                Crop(panel, 0, 224, 32, 32, x + tile * 32, y, tile == 2 ? 33.f / 32 : 1.f, 1);
-            }
-        }
-    }
+        DrawPanelPattern(x, 97);
     if (!game.globals || !g_Gui.impl || !g_AnmManager)
     {
         return;
@@ -632,9 +724,9 @@ static void RightFigures(const char *text, int y, float scale)
     Figures(text, 210 - width * scale, y, scale);
 }
 
-static void DrawTopModeBottom(C2D_Image panel)
+static void DrawTopModeBottom(TouhouCtr::ScreenImage panel)
 {
-    C2D_DrawRectSolid(0, 0, 0, 320, 240, C2D_Color32(17, 9, 27, 173));
+    ScreenBatch::Solid(0, 0, 0, 320, 240, TouhouCtr::Rgba(17, 9, 27, 173));
     Crop(panel, 128, 0, 128, 256, 211, 7, .8f, .8f, 140);
     const auto *stats = g_GameManager.globals;
     if (!stats)
@@ -643,8 +735,8 @@ static void DrawTopModeBottom(C2D_Image panel)
     }
 
     char score[2][32];
-    snprintf(score[0], sizeof(score[0]), "%08u%u", unsigned(stats->guiScore), unsigned(stats->numRetries));
-    snprintf(score[1], sizeof(score[1]), "%08u%u", unsigned(stats->highScore), unsigned(stats->highScoreNumContinues));
+    FormatScore(score[0], unsigned(stats->guiScore), unsigned(stats->numRetries));
+    FormatScore(score[1], unsigned(stats->highScore), unsigned(stats->highScoreNumContinues));
     const float scoreScale = std::min(.95f, 129.f / (14 * std::max(strlen(score[0]), strlen(score[1]))));
     for (int row = 0; row < 2; ++row)
     {
@@ -667,9 +759,9 @@ static void DrawTopModeBottom(C2D_Image panel)
     const int power = std::clamp(int(stats->currentPower), 0, 128);
     if (power)
     {
-        const auto left = C2D_Color32(255, 163, 206, 153);
-        const auto right = C2D_Color32(225, 212, 255, 136);
-        C2D_DrawRectangle(81, 127, 0, power, 13, left, right, left, right);
+        const auto left = TouhouCtr::Rgba(255, 163, 206, 153);
+        const auto right = TouhouCtr::Rgba(225, 212, 255, 136);
+        ScreenBatch::Rectangle(81, 127, 0, power, 13, left, right, left, right);
     }
     char text[48];
     if (power == 128)
@@ -678,19 +770,19 @@ static void DrawTopModeBottom(C2D_Image panel)
     }
     else
     {
-        snprintf(text, sizeof(text), "%d", power);
+        *std::to_chars(text, text + sizeof(text) - 1, power).ptr = 0;
         Figures(text, 81, 125);
     }
     Divider(4, 148, 255, 219);
     Crop(panel, 0, 160, 64, 16, 13, 155);
-    snprintf(text, sizeof(text), "%d", int(stats->grazeInTotal));
+    *std::to_chars(text, text + sizeof(text) - 1, int(stats->grazeInTotal)).ptr = 0;
     RightFigures(text, 155, 1);
     Crop(panel, 0, 176, 64, 16, 13, 175);
-    snprintf(text, sizeof(text), "%d/%d", int(stats->pointItemsCollectedForExtend),
+    FormatPair(text, int(stats->pointItemsCollectedForExtend),
              int(stats->nextNeededPointItemsForExtend));
     RightFigures(text, 175, 1);
     Image(HudImage("hud:Cherry"), 13, 197);
-    snprintf(text, sizeof(text), "%d/%d", int(g_GameManager.cherry - stats->cherryStart),
+    FormatPair(text, int(g_GameManager.cherry - stats->cherryStart),
              int(g_GameManager.cherryMax - stats->cherryStart));
     RightFigures(text, 198, .75f);
     const int cherryPlus = std::clamp(int(g_GameManager.cherryPlus - stats->cherryStart), 0, 50000);
@@ -698,7 +790,7 @@ static void DrawTopModeBottom(C2D_Image panel)
     if (settings.rank)
     {
         Image(HudImage("hud:Rank"), 11, 225, .75f, .75f);
-        snprintf(text, sizeof(text), "%d", int(g_GameManager.rank.rank));
+        *std::to_chars(text, text + sizeof(text) - 1, int(g_GameManager.rank.rank)).ptr = 0;
         Figures(text, 57, 227, .75f);
     }
 }
@@ -706,13 +798,7 @@ static void DrawTopModeBottom(C2D_Image panel)
 void DrawBottom()
 {
     const auto panel = HudImage("panel");
-    for (int y = 0; y < 240; y += 32)
-    {
-        for (int x = 0; x < 320; x += 32)
-        {
-            Crop(panel, 0, 224, 32, 32, x, y);
-        }
-    }
+    DrawPanelPattern(0, 320);
     if (settings.mode == Original)
         return;
     if (settings.mode == TopOnly)
@@ -732,7 +818,7 @@ void DrawBottom()
     {
         const int x = col ? 174 : 8;
         Crop(panel, 0, col ? 80 : 96, 64, 16, x, 8);
-        snprintf(text, sizeof(text), "%08u%u", unsigned(col ? stats->highScore : stats->guiScore),
+        FormatScore(text, unsigned(col ? stats->highScore : stats->guiScore),
                  unsigned(col ? stats->highScoreNumContinues : stats->numRetries));
         Figures(text, x, 28, std::min(1.f, 10.f / strlen(text)));
         Crop(panel, 0, 112 + 16 * col, 64, 16, x, 64);
@@ -746,7 +832,7 @@ void DrawBottom()
     const int power = std::clamp(int(stats->currentPower), 0, 128);
     if (power)
     {
-        C2D_DrawRectSolid(8, 140, 0, power, 16, C2D_Color32(210, 210, 235, 180));
+        ScreenBatch::Solid(8, 140, 0, power, 16, TouhouCtr::Rgba(210, 210, 235, 180));
     }
     if (power == 128)
     {
@@ -754,17 +840,17 @@ void DrawBottom()
     }
     else
     {
-        snprintf(text, sizeof(text), "%d", power);
+        *std::to_chars(text, text + sizeof(text) - 1, power).ptr = 0;
         Figures(text, 8, 140);
     }
-    snprintf(text, sizeof(text), "%d", int(stats->grazeInTotal));
+    *std::to_chars(text, text + sizeof(text) - 1, int(stats->grazeInTotal)).ptr = 0;
     Figures(text, 174, 140);
     Crop(panel, 0, 176, 64, 16, 8, 176);
-    snprintf(text, sizeof(text), "%d/%d", int(stats->pointItemsCollectedForExtend),
+    FormatPair(text, int(stats->pointItemsCollectedForExtend),
              int(stats->nextNeededPointItemsForExtend));
     Figures(text, 8, 196, std::min(1.f, 10.f / strlen(text)));
     Image(HudImage("hud:Cherry"), 174, 176);
-    snprintf(text, sizeof(text), "%d/%d", int(g_GameManager.cherry - stats->cherryStart),
+    FormatPair(text, int(g_GameManager.cherry - stats->cherryStart),
              int(g_GameManager.cherryMax - stats->cherryStart));
     Figures(text, 174, 196, std::min(.8f, 10.f / strlen(text)));
     const int cherryPlus = std::clamp(int(g_GameManager.cherryPlus - stats->cherryStart), 0, 50000);
@@ -772,7 +858,7 @@ void DrawBottom()
     if (settings.rank)
     {
         Image(HudImage("hud:Rank"), 3, 215);
-        snprintf(text, sizeof(text), "%d", int(g_GameManager.rank.rank));
+        *std::to_chars(text, text + sizeof(text) - 1, int(g_GameManager.rank.rank)).ptr = 0;
         Figures(text, 57, 222, .75f);
     }
 }

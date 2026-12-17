@@ -1,17 +1,21 @@
 #pragma once
 #include "AnmManager.hpp"
 #include <3ds.h>
-#include <citro2d.h>
+#include <touhou_ctr/ScreenTypes.hpp>
 #include <deque>
+#include <touhou_ctr/Danmaku.hpp>
+#include <touhou_ctr/AffineQuad.hpp>
 #include <touhou_ctr/FogTable.hpp>
+#include <touhou_ctr/FrameLifecycle.hpp>
 #include <touhou_ctr/PixelMath.hpp>
-#include <touhou_ctr/SpritePipeline.hpp>
+#include <touhou_ctr/ScreenBatch.hpp>
 #include <touhou_ctr/SpriteVertex.hpp>
 
 namespace Ctr
 {
 using Vertex = TouhouCtr::BasicSpriteVertex<ZunVec3, Float2, ZunColor>;
 static_assert(TouhouCtr::IsSpriteVertex<Vertex>());
+using ScreenBatch = TouhouCtr::ScreenBatch<Vertex, true>;
 struct Texture
 {
     C3D_Tex gpu{};
@@ -23,12 +27,23 @@ class Renderer final : public ZunGraphics
 {
     static constexpr unsigned Capacity = 49152;
     TouhouCtr::SpritePipeline<Vertex> pipeline;
-    Vertex *arena{};
-    unsigned cursor{}, batchStart{};
+    unsigned batchStart{};
+    const AnmVm *stageVm = nullptr;
+    Float2 stageAnchor{};
+    TouhouCtr::StageCorners stageCorners;
+    bool affineStage = false;
+    unsigned stageFirst = 0;
+    unsigned stageCount = 0;
     C3D_RenderTarget *target{};
     C3D_Tex scene{};
     int clip{}, uv{};
-    bool initialized{}, open{}, dirty = true, lastScreen{};
+    bool initialized{}, dirty = true, lastScreen{};
+    TouhouCtr::FrameLifecycle frames;
+    // GX entries added since FrameBegin, and draws recorded since the last kick.
+    void KickRecorded();
+    // Issues the clear that Clear defers until the target is next used.
+    void FlushClear();
+    void AfterDraw();
     bool enabled[4]{};
     bool depthWrite = true;
     DepthFunc depthFunc = DEPTH_FUNC_ALWAYS;
@@ -49,17 +64,30 @@ class Renderer final : public ZunGraphics
     std::deque<Texture> textures{1};
     unsigned bound{};
     u64 segment = 1;
+    u32 pendingBits = 0, pendingColor = 0, pendingDepth = 0;
     unsigned appliedTexture = 0;
     bool textureValid = false;
+    // The latest Apply bound a different texture.
+    bool textureBound = false;
+    // Bullet sheets move to VRAM at the next frame begin, once loading has
+    // finished and the GPU is idle.
+    static const int HotTextures[11];
+    // Moves the bound texture to VRAM at the next frame if it is a hot texture.
+    void RequestPromotion();
+    bool promoteTextures = false;
     bool uvDirty = true;
 
     void Apply(bool screen, bool textured);
     void ApplyFog(bool screen);
     void SyncTexture(unsigned id);
+    void ReleaseTexture(unsigned id);
     void Upload(int x, int y, int width, int height, const void *data);
 
   public:
-    void Finish();
+    void Finish() { frames.Finish(); }
+    void PrepareForExit() { frames.PrepareForExit(); }
+    bool PrepareForApplet() { return frames.PrepareForApplet(); }
+    bool TakeResume();
     static constexpr int UiLeft = 384;
     void BeginScene(bool game);
     void BeginGameplayUi();
@@ -182,10 +210,50 @@ class Renderer final : public ZunGraphics
     bool UploadDialogue(int y, const u32 *pixels);
     void SetTextureSubImage(i32 x, i32 y, i32 w, i32 h, const void *data) override;
     void ReadPixels(i32 x, i32 y, i32 w, i32 h, void *pixels) override;
+    // Starts the GPU on the draws of the callback that just ended.
+    void KickPassDraws();
     void DrawPrimitive(PrimitiveType type, i32 first, i32 count) override;
     void DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, i32 stride) override;
-    bool PushQuad(const VertexTex1DiffuseXyzrhw *v) override;
+    TouhouCtr::DanmakuRun<Vertex> BeginParticleRun()
+    {
+        if (!frames.IsOpen())
+            return {};
+        return {pipeline.Arena() + pipeline.Used(), (pipeline.Capacity() - pipeline.Used()) / 4};
+    }
+
+    void CommitParticleRun(TouhouCtr::DanmakuRun<Vertex> &run)
+    {
+        if (run.written)
+        {
+            ReserveQuad(run.written);
+            g_AnmManager->spritesToDraw += run.written;
+        }
+        run = {};
+    }
+
+    // Defined here so AnmManager's per-sprite calls inline through this final class.
+    Vertex *ReserveQuad(unsigned count = 1)
+    {
+        if (!frames.IsOpen())
+            return nullptr;
+        Vertex *out = pipeline.Reserve(4 * count);
+        if (out && !g_AnmManager->spritesToDraw)
+            batchStart = unsigned(out - pipeline.Arena());
+        return out;
+    }
+    bool PushQuad(const VertexTex1DiffuseXyzrhw *v) override
+    {
+        Vertex *out = ReserveQuad();
+        if (!out)
+            return false;
+        for (int i = 0; i < 4; i++)
+            out[i] = {v[i].pos, v[i].textureUV, v[i].diffuse};
+        return true;
+    }
     void DrawQuads(u32 count) override;
+    bool RepeatStageQuad(const AnmVm *vm, const Float2 &offset);
+    void DrawStageQuad(const AnmVm *vm, const Float2 &anchorOffset);
+    void FlushStageQuads();
     void SwapBuffers() override;
 };
 } // namespace Ctr

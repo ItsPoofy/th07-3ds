@@ -1,6 +1,7 @@
 #include "ctr/Training.hpp"
 #include "ctr/AssetRoot.hpp"
 #include "Supervisor.hpp"
+#include <touhou_ctr/Log.hpp>
 #include "ctr/Menu.hpp"
 
 #include <SDL3/SDL.h>
@@ -169,7 +170,8 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
     {
         arg->prevState = arg->wantedState;
         g_GameWindow.ResetAccumulator();
-        Supervisor::DebugPrint("scene %d -> %d\n", arg->wantedState, arg->curState);
+        TouhouCtr::Log::Scene("scene %d -> %d", int(arg->wantedState), int(arg->curState));
+        TouhouCtr::Log::Memory("scene %d", int(arg->curState));
         switch (arg->wantedState)
         {
         case SUPERVISOR_STATE_INIT:
@@ -177,7 +179,8 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
             arg->curState = SUPERVISOR_STATE_MAINMENU;
             if (MainMenu::RegisterChain() != ZUN_SUCCESS)
             {
-                return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
+                TouhouCtr::Log::Error("Title menu initialization failed");
+                return CHAIN_CALLBACK_RESULT_EXIT_GAME_ERROR;
             }
             break;
         case SUPERVISOR_STATE_MAINMENU:
@@ -509,6 +512,7 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     {
         arg->midiOutput->ReadFileData(30, "bgm/init.mid");
     }
+    TouhouCtr::Log::Startup("Loading sound effects and text");
     g_SoundPlayer.InitSoundBuffers();
     if (g_AnmManager->LoadAnms(ANM_FILE_TEXT, "data/text.anm", ANM_OFFSET_TEXT) != ZUN_SUCCESS)
     {
@@ -621,6 +625,14 @@ ZunResult Supervisor::RegisterChain()
     chain->arg = mgr;
     g_Chain.AddToDrawChain(chain, CHAIN_PRIO_DRAW_SUPERVISOR);
     return ZUN_SUCCESS;
+}
+
+void Supervisor::ResetResumeTiming()
+{
+    g_NumFramesSinceLastTime = 0;
+    g_PerformanceCounter = prevPerfCounter = SDL_GetPerformanceCounter();
+    prevTime = std::chrono::system_clock::now();
+    currentTime = lastTotalPlayTimeUpdate = SDL_GetTicks();
 }
 
 void Supervisor::UpdateFps()

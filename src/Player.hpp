@@ -1,10 +1,12 @@
 #pragma once
+#include <touhou_ctr/CollisionBounds.hpp>
 
 #include "AnmVm.hpp"
 #include "Chain.hpp"
 #include "EffectManager.hpp"
 #include "GameManager.hpp"
 #include "inttypes.hpp"
+#include <type_traits>
 
 extern const char *g_ShooterTable[6];
 extern const char *g_ShooterTableFocus[6];
@@ -217,7 +219,8 @@ struct Player
     i32 CalcLaserHitbox(ZunVec3 *center, ZunVec3 *size, ZunVec3 *origin, f32 rotation,
                         ZunBool canGraze);
     i32 CalcBombCollision(ZunVec3 *center, ZunVec3 *size);
-    i32 CalcDamageToEnemy(ZunVec3 *param_1, ZunVec3 *param_2, i32 *param_3);
+    struct DamageSources;
+    i32 CalcDamageToEnemy(ZunVec3 *center, ZunVec3 *size, i32 *bombHit, DamageSources *sources);
     i32 CheckGraze(ZunVec3 *center, ZunVec3 *size);
 
     void Die();
@@ -316,8 +319,11 @@ struct Player
     BombProjectile bombDamageBoxes[112];
     BombClearBox bombClearBoxes[96];
     CachedBombClearBox activeBombClearBoxesCache[96];
+    TouhouCtr::CircleBands<96, 7, 64> bombBands;
+    bool useBombBands;
     i32 numActiveBombClearBoxes;
     bool dirtyBombBoxes;
+    bool bombDamagePending;
     ZunBool isBombing;
     ShtEntry *shtEntries[4];
     f32 horizontalMovementSpeedMultiplierDuringBomb;
@@ -357,6 +363,49 @@ struct Player
     Effect *borderEffect;
     struct ShtData *shooterData;
     struct ShtData *shooterDataFocus;
+};
+
+// Reused only within one enemy update. Keep slot order for hit callbacks and RNG.
+struct Player::DamageSources
+{
+    struct Bounds
+    {
+        f32 left, top, right, bottom;
+
+        static Bounds From(const ZunVec3 &pos, const ZunVec3 &size)
+        {
+            return {pos.x - size.x * 0.5f, pos.y - size.y * 0.5f,
+                    pos.x + size.x * 0.5f, pos.y + size.y * 0.5f};
+        }
+
+        bool Intersects(const Bounds &other) const
+        {
+            return !(top > other.bottom || left > other.right ||
+                     bottom < other.top || right < other.left);
+        }
+    };
+    struct Shot
+    {
+        Bounds bounds;
+        PlayerBullet *bullet;
+    };
+    struct Region
+    {
+        Bounds bounds;
+        i32 index;
+    };
+    Shot shots[std::extent_v<decltype(Player::bullets)>];
+    Region regions[std::extent_v<decltype(Player::bombDamageBoxes)>];
+    i32 shotCount = 0;
+    i32 regionCount = 0;
+    bool prepared = false;
+
+    static bool CanDamage(const PlayerBullet &bullet)
+    {
+        return bullet.bulletState != 0 && (bullet.bulletState == 1 || bullet.bulletState2 == 3);
+    }
+
+    void Prepare(Player &player);
 };
 
 extern Player g_Player;

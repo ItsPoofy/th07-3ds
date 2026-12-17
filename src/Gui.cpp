@@ -3,6 +3,7 @@
 #include "ctr/AssetRoot.hpp"
 #include "ctr/Renderer.hpp"
 #include <algorithm>
+#include <touhou_ctr/TiledTexture.hpp>
 #include <vector>
 #include "ctr/Menu.hpp"
 #include "Gui.hpp"
@@ -769,7 +770,18 @@ struct DialogueStrip
 };
 static_assert(sizeof(DialogueStrip) == 20484);
 std::vector<DialogueStrip> dialogueStrips;
-bool largeDialogue = false;
+int DialogueWidth(const DialogueStrip &strip)
+{
+    for (int x = 319; x >= 0; --x)
+    {
+        for (int y = 0; y < 16; ++y)
+        {
+            if (strip.pixels[TouhouCtr::TexelOffset(x, y, 320)] & 0xffu)
+                return x + 1;
+        }
+    }
+    return 320;
+}
 
 void LoadDialogueStrips(int stage)
 {
@@ -780,7 +792,6 @@ void LoadDialogueStrips(int stage)
         snprintf(path, sizeof(path), TH07_ASSET_ROOT "en/msg%d-252.bin", stage);
         file = fopen(path, "rb");
     }
-    largeDialogue = file != nullptr;
     if (!file)
     {
         // Older conversions use the entire 320px strip.
@@ -801,7 +812,7 @@ void LoadDialogueStrips(int stage)
     fclose(file);
 }
 
-bool ShowDialogueStrip(GuiMsgVm &msg, AnmVm &line)
+bool ShowDialogueStrip(GuiMsgVm &msg, AnmVm &line, int *width = nullptr)
 {
     const u32 offset = reinterpret_cast<u8 *>(msg.curInstr) - reinterpret_cast<u8 *>(msg.msgFile);
     const auto strip = std::lower_bound(dialogueStrips.begin(), dialogueStrips.end(), offset,
@@ -812,6 +823,8 @@ bool ShowDialogueStrip(GuiMsgVm &msg, AnmVm &line)
     device->BindTexture(g_AnmManager->textures[line.sprite->sourceFileIndex]);
     if (!device->UploadDialogue(int(line.sprite->startPixelInclusive.y), strip->pixels))
         return false;
+    if (width)
+        *width = DialogueWidth(*strip);
     line.visible = 1;
     return true;
 }
@@ -969,7 +982,8 @@ ZunResult GuiImpl::RunMsg()
                 line.prevPos = line.pos;
             }
             line.fontWidth = line.fontHeight = (u8)msg.fontSize;
-            if (!ShowDialogueStrip(msg, line))
+            msg.dialogueWidths[index] = 320;
+            if (!ShowDialogueStrip(msg, line, &msg.dialogueWidths[index]))
                 AnmManager::DrawVmTextFmt(g_AnmManager, &line, msg.textColorsA[args->dialogue.textColor],
                                           msg.textColorsB[args->dialogue.textColor], args->dialogue.text);
             msg.framesElapsedDuringPause = 0;
@@ -1238,27 +1252,27 @@ ZunResult GuiImpl::DrawDialogue()
                 auto line = msg.dialogueLines[i];
                 if (!line.visible || !line.sprite)
                     continue;
-                line.pos = ZunVec3(48, panelTop + 12 + 28 * i, line.pos.z);
+                line.pos = ZunVec3(48, panelTop + 10 + 28 * i, line.pos.z);
                 line.anchor = 3;
-                line.scale.x = line.prevScale.x = largeDialogue ? 1.4f : 352.f / 320;
-                line.scale.y = line.prevScale.y = Ctr::EffectiveSettings().english ? line.scale.x : 1.4f;
+                line.scale.x = line.prevScale.x = std::min(1.6f, 352.f / msg.dialogueWidths[i]);
+                line.scale.y = line.prevScale.y = 1.6f;
                 g_AnmManager->DrawNoRotation(&line);
             }
         }
         return ZUN_SUCCESS;
     }
-    for (auto &line : msg.dialogueLines)
+    for (int i = 0; i < ARRAY_SIZE_SIGNED(msg.dialogueLines); ++i)
     {
+        auto line = msg.dialogueLines[i];
         if (!line.visible || !line.sprite)
             continue;
-        if (largeDialogue)
-        {
-            auto enlarged = line;
-            enlarged.scale = enlarged.prevScale = {1.25f, 1.25f};
-            g_AnmManager->DrawInterpNoRotation(&enlarged);
-        }
-        else
-            g_AnmManager->DrawInterpNoRotation(&line);
+        // The original scripts place lines at y=390, 410 and 430.
+        const float shift = i - 3.f;
+        line.pos.y += shift;
+        line.prevPos.y += shift;
+        line.scale.x = line.prevScale.x = std::min(1.375f, 320.f / msg.dialogueWidths[i]);
+        line.scale.y = line.prevScale.y = 1.375f;
+        g_AnmManager->DrawInterpNoRotation(&line);
     }
     g_AnmManager->DrawInterpNoRotation(&this->msg.introLines[0]);
     g_AnmManager->DrawInterpNoRotation(&this->msg.introLines[1]);
@@ -1456,7 +1470,10 @@ void Gui::UpdateGui()
         }
         this->impl->stageClearBonus = scoreBonus;
 
-        g_GameManager.AddScore(scoreBonus * 10);
+        // PC awards ten installments, each truncated separately by AddScore.
+        // The displayed clear bonus above retains the unrounded amount.
+        for (int installment = 0; installment < 10; ++installment)
+            g_GameManager.AddScore(scoreBonus);
         this->impl->finishedStage++;
     }
     this->lifeDisplayUpdateFrames = 2;

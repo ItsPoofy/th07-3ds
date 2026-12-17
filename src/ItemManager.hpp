@@ -78,11 +78,11 @@ struct ItemManager
     Item *SpawnItem(ZunVec3 *heading, i32 itemType, i32 state);
 
     Item items[MAX_ITEMS + 1];
-    i32 nextIndex;
+    unsigned nextIndex;
     i32 activeItemCount;
     Item listHead;
     Item *listTail;
     // Slots that may be in use. The manager is reset with memset, which empties it.
-    ActiveRange activeItems;
+    SlotMask<MAX_ITEMS> activeItems;
 };
 extern ItemManager g_ItemManager;

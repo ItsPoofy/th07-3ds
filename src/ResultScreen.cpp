@@ -1108,7 +1108,8 @@ static bool InputName(char (&name)[9], const char *hint)
     swkbdSetValidation(&keyboard, SWKBD_ANYTHING, SWKBD_FILTER_CALLBACK, 0);
     swkbdSetFilterCallback(&keyboard, ValidateName, nullptr);
     // Result input runs between the preceding swap and the next BeginFrame.
-    C3D_FrameSync();
+    if (!static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->PrepareForApplet())
+        return false;
     const auto button = swkbdInputText(&keyboard, text, sizeof(text));
     g_GameWindow.ResetAccumulator();
     hidScanInput();
@@ -1539,7 +1540,8 @@ ZunResult ResultScreen::HandleReplaySaveKeyboard()
         if (!SaveNamedReplay(*this))
         {
             const bool overflow = g_ReplayManager && g_ReplayManager->recordingOverflow;
-            C3D_FrameSync();
+            if (!static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->PrepareForApplet())
+                return ZUN_SUCCESS;
             errorConf dialog;
             errorInit(&dialog, ERROR_TEXT, CFG_LANGUAGE_EN);
             errorText(&dialog, overflow ? "This run exceeded the replay recording limit and cannot be saved."

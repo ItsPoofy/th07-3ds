@@ -130,6 +130,7 @@ struct Supervisor
     void CheckTiming();
     static i32 CheckVSync();
     static void UpdateFps();
+    void ResetResumeTiming();
     i32 FadeOutMusic(f32 musicFadeFrames);
     static void StopMidiTimer(MidiTimer *timer);
     i32 DisableFog();

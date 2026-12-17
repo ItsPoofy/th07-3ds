@@ -1,6 +1,8 @@
+#include <touhou_ctr/Log.hpp>
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include "ctr/Display.hpp"
+#include "ctr/Renderer.hpp"
 
 #define SDL_MAIN_USE_CALLBACKS
 #include <SDL3/SDL_main.h>
@@ -63,6 +65,7 @@ start:
         return SDL_APP_FAILURE;
     }
 
+    TouhouCtr::Log::Startup("Starting audio");
     g_SoundPlayer.InitializeSound();
     Controller::ResetKeyboard();
     g_AnmManager = new AnmManager();
@@ -70,9 +73,11 @@ start:
     {
         SDL_HideCursor();
     }
+    TouhouCtr::Log::Startup("Starting supervisor");
     renderRes = g_Supervisor.RegisterChain();
     if (renderRes != ZUN_SUCCESS)
     {
+        TouhouCtr::Log::Error("Supervisor initialization failed");
         return SDL_APP_FAILURE;
     }
     renderRes = RENDER_RESULT_KEEP_RUNNING;
@@ -85,10 +90,17 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
     if (!Ctr::Poll())
         return SDL_APP_SUCCESS;
+    if (static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->TakeResume())
+    {
+        g_GameWindow.isAppActive = 1;
+        g_GameWindow.ResetAccumulator();
+        g_Supervisor.ResetResumeTiming();
+        Touch::CancelTouches();
+    }
     renderRes = g_GameWindow.Render();
     if (renderRes != RENDER_RESULT_KEEP_RUNNING)
     {
-        return SDL_APP_SUCCESS;
+        return renderRes == RENDER_RESULT_EXIT_ERROR ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
     }
     g_Supervisor.flags &= ~16;
 
@@ -160,6 +172,10 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 
 void SDL_AppQuit(void *appstate, SDL_AppResult result)
 {
+    TouhouCtr::Log::Startup("Exiting: SDL %d, render %d, state %d", int(result), int(renderRes),
+                              int(g_Supervisor.curState));
+    if (g_Supervisor.gfxDevice)
+        static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->PrepareForExit();
     if (g_GameManager.plst.base.magic != 0)
     {
         ResultScreen::RegisterChain(2);
@@ -171,13 +187,14 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 
     SAFE_DELETE(g_AnmManager);
     SAFE_DELETE(g_Supervisor.gfxDevice);
+    FileSystem::CloseAssetPacks();
     if (g_GameWindow.window)
     {
         SDL_DestroyWindow(g_GameWindow.window);
         g_GameWindow.window = NULL;
     }
     SDL_ShowCursor();
-    if (renderRes == RENDER_RESULT_EXIT_ERROR)
+    if (renderRes == RENDER_RESULT_EXIT_ERROR && g_Supervisor.curState == SUPERVISOR_STATE_EXIT_ERROR)
     {
         g_GameErrorContext.m_BufferEnd = g_GameErrorContext.m_Buffer;
         *g_GameErrorContext.m_BufferEnd = '\0';

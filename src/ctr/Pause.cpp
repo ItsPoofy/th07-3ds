@@ -84,6 +84,7 @@ void DrawPause(bool top)
         openFrames = 0;
         return;
     }
+    auto &renderer = *static_cast<Renderer *>(g_Supervisor.gfxDevice);
     if (top)
         openFrames = std::min(openFrames + 1, 12);
     const bool retry = g_GameManager.isInRetryMenu;
@@ -92,27 +93,26 @@ void DrawPause(bool top)
     const bool confirm = !retry && (Confirming(state) || state == PAUSE_MENU_STATE_RETURN_TO_MENU ||
                                     state == PAUSE_MENU_STATE_RESTART_STAGE);
     const float shade = confirm ? 1.f : progress;
-    auto glyph = [](int index, float center, float y, float scale, float alpha, bool pink = false) {
+    auto glyph = [&renderer](int index, float center, float y, float scale, float alpha, bool pink = false) {
         const auto &sprite = *g_AnmManager->GetSprite(ANM_OFFSET_ASCII_2 + index);
         if (unsigned(sprite.sourceFileIndex) >= MAX_TEXTURES || alpha <= 0)
             return;
-        auto *renderer = static_cast<Renderer *>(g_Supervisor.gfxDevice);
-        auto *tex = renderer->PortraitTexture(g_AnmManager->textures[sprite.sourceFileIndex]);
+        auto *tex = renderer.PortraitTexture(g_AnmManager->textures[sprite.sourceFileIndex]);
         if (!tex)
             return;
         Tex3DS_SubTexture sub{u16(sprite.widthPx), u16(sprite.heightPx), sprite.uvStart.x,
                               1 - sprite.uvStart.y, sprite.uvEnd.x, 1 - sprite.uvEnd.y};
-        C2D_ImageTint tint;
         const int channel = pink ? 128 : 255;
-        C2D_PlainImageTint(&tint, C2D_Color32(255, channel, channel, int(255 * alpha)), 1);
-        C2D_DrawImageAt({tex, &sub}, center - sub.width * scale / 2, y, 0, &tint, scale, scale);
+        const u32 color = TouhouCtr::Rgba(255, channel, channel, int(255 * alpha));
+        const float left = center - sub.width * scale / 2;
+        ScreenBatch::Image({tex, &sub}, left, y, color, scale, scale);
     };
     if (top)
     {
         glyph(retry ? 5 : 0, 200, 108, .75f, shade);
         return;
     }
-    C2D_DrawRectSolid(0, 0, 0, 320, 240, C2D_Color32(0, 0, 0, int(217 * shade)));
+    ScreenBatch::Solid(0, 0, 0, 320, 240, TouhouCtr::Rgba(0, 0, 0, int(217 * shade)));
     const int slide = int(30 * (1 - progress));
     auto choice = [&](int index, int x, int y, bool selected) {
         const int shift = selected ? -2 : 0;

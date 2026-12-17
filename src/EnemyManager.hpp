@@ -367,6 +367,13 @@ struct EnemyManager
     Enemy enemies[MAX_ENEMIES + 1];
     // Every active enemy lies inside this slot range.
     ActiveRange liveSlots;
+    SlotMask<MAX_ENEMIES> occupied;
+
+    void ReleaseEnemy(unsigned index)
+    {
+        enemies[index].active = 0;
+        occupied.Exclude(index);
+    }
     Enemy *bosses[8];
     u16 randomItemSpawnIdx;
     u16 randomItemTableIdx;

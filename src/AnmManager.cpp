@@ -1,3 +1,4 @@
+#include <touhou_ctr/Danmaku.hpp>
 #include "ctr/AssetRoot.hpp"
 #include "AnmManager.hpp"
 #include "ctr/Renderer.hpp"
@@ -15,6 +16,7 @@
 #include "FileSystem.hpp"
 #include "GameErrorContext.hpp"
 #include "GameWindow.hpp"
+#include "GameManager.hpp"
 #include "Rng.hpp"
 #include "Stage.hpp"
 #include "Supervisor.hpp"
@@ -667,9 +669,41 @@ void AnmManager::SyncRenderState(AnmVm *vm)
     this->renderStateChangesThisFrame++;
 }
 
-ZunResult AnmManager::DrawInner(AnmVm *vm, u32 drawFlags)
+void AnmManager::PrepareSprite(AnmVm *vm)
+{
+    if (this->currentTexture != this->textures[vm->sprite->sourceFileIndex])
+    {
+        this->currentTexture = this->textures[vm->sprite->sourceFileIndex];
+        this->Flush();
+        g_Supervisor.gfxDevice->BindTexture(this->currentTexture);
+    }
+    if (this->currentVertexShader != 1)
+    {
+        this->Flush();
+        this->currentVertexShader = 1;
+    }
+    SyncRenderState(vm);
+}
+
+ZunColor AnmManager::SpriteColor(const AnmVm *vm) const
 {
     ZunColor color, prevColor;
+    color.color = vm->useColor2 ? vm->color2.color : vm->color.color;
+    prevColor.color = vm->prevUseColor2 ? vm->prevColor2.color : vm->prevColor.color;
+
+    color = ZunColor::Lerp(prevColor, color, g_RenderAlpha);
+    if (this->colorMulEnabled)
+    {
+        color.bytes.r = ZunColor::Multiply(color.bytes.r, this->color.bytes.r);
+        color.bytes.g = ZunColor::Multiply(color.bytes.g, this->color.bytes.g);
+        color.bytes.b = ZunColor::Multiply(color.bytes.b, this->color.bytes.b);
+        color.bytes.a = ZunColor::Multiply(color.bytes.a, this->color.bytes.a);
+    }
+    return color;
+}
+
+ZunResult AnmManager::DrawInner(AnmVm *vm)
+{
     f32 triangleX1, triangleX2, triangleY1, triangleY2;
 
     Float2 drawUv = vm->prevUvScrollPos.LerpUv(vm->uvScrollPos, g_RenderAlpha);
@@ -681,31 +715,6 @@ ZunResult AnmManager::DrawInner(AnmVm *vm, u32 drawFlags)
     g_QuadVertices[2].pos.y += this->offset.y;
     g_QuadVertices[3].pos.x += this->offset.x;
     g_QuadVertices[3].pos.y += this->offset.y;
-
-    const auto &grid = static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->Grid();
-    if ((drawFlags & 1) != 0 && !grid.Unit())
-    {
-        float x0, x1, y0, y1;
-        grid.Span(g_QuadVertices[0].pos.x, g_QuadVertices[1].pos.x - g_QuadVertices[0].pos.x, x0, x1);
-        grid.Span(g_QuadVertices[0].pos.y, g_QuadVertices[2].pos.y - g_QuadVertices[0].pos.y, y0, y1);
-        g_QuadVertices[0].pos.x = g_QuadVertices[2].pos.x = x0;
-        g_QuadVertices[1].pos.x = g_QuadVertices[3].pos.x = x1;
-        g_QuadVertices[0].pos.y = g_QuadVertices[1].pos.y = y0;
-        g_QuadVertices[2].pos.y = g_QuadVertices[3].pos.y = y1;
-    }
-    else if ((drawFlags & 1) != 0)
-    {
-        // Bit-identical to floorf(x + 0.5f) without the libm call.
-        using TouhouCtr::RoundHalfUp;
-        g_QuadVertices[0].pos.x = RoundHalfUp(g_QuadVertices[0].pos.x);
-        g_QuadVertices[1].pos.x = RoundHalfUp(g_QuadVertices[1].pos.x);
-        g_QuadVertices[0].pos.y = RoundHalfUp(g_QuadVertices[0].pos.y);
-        g_QuadVertices[2].pos.y = RoundHalfUp(g_QuadVertices[2].pos.y);
-        g_QuadVertices[1].pos.y = g_QuadVertices[0].pos.y;
-        g_QuadVertices[2].pos.x = g_QuadVertices[0].pos.x;
-        g_QuadVertices[3].pos.x = g_QuadVertices[1].pos.x;
-        g_QuadVertices[3].pos.y = g_QuadVertices[2].pos.y;
-    }
 
     g_QuadVertices[0].textureUV.x = g_QuadVertices[2].textureUV.x =
         vm->sprite->uvStart.x + drawUv.x;
@@ -750,36 +759,10 @@ ZunResult AnmManager::DrawInner(AnmVm *vm, u32 drawFlags)
         return ZUN_SUCCESS;
     }
 
-    if (this->currentTexture != this->textures[vm->sprite->sourceFileIndex])
-    {
-        this->currentTexture = this->textures[vm->sprite->sourceFileIndex];
-        this->Flush();
-        g_Supervisor.gfxDevice->BindTexture(this->currentTexture);
-    }
-    if (this->currentVertexShader != 1)
-    {
-        this->Flush();
-        this->currentVertexShader = 1;
-    }
-    if ((drawFlags & 2) == 0)
-    {
-        color.color = vm->useColor2 ? vm->color2.color : vm->color.color;
-        prevColor.color = vm->prevUseColor2 ? vm->prevColor2.color : vm->prevColor.color;
-
-        color = ZunColor::Lerp(prevColor, color, g_RenderAlpha);
-        if (this->colorMulEnabled)
-        {
-            color.bytes.r = ZunColor::Multiply(color.bytes.r, this->color.bytes.r);
-            color.bytes.g = ZunColor::Multiply(color.bytes.g, this->color.bytes.g);
-            color.bytes.b = ZunColor::Multiply(color.bytes.b, this->color.bytes.b);
-            color.bytes.a = ZunColor::Multiply(color.bytes.a, this->color.bytes.a);
-        }
-        g_QuadVertices[0].diffuse = color;
-        g_QuadVertices[1].diffuse = color;
-        g_QuadVertices[2].diffuse = color;
-        g_QuadVertices[3].diffuse = color;
-    }
-    SyncRenderState(vm);
+    PrepareSprite(vm);
+    const auto color = SpriteColor(vm);
+    for (auto &vertex : g_QuadVertices)
+        vertex.diffuse = color;
     PushSprite(g_QuadVertices);
     return ZUN_SUCCESS;
 }
@@ -807,63 +790,186 @@ void AnmManager::Flush()
 
 ZunResult AnmManager::PushSprite(VertexTex1DiffuseXyzrhw *spriteVertex)
 {
-    if (!g_Supervisor.gfxDevice->PushQuad(spriteVertex))
+    if (!static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->PushQuad(spriteVertex))
         return ZUN_ERROR;
     this->spritesToDraw++;
     return ZUN_SUCCESS;
 }
 
+namespace
+{
+// Write screen-space quads directly to the renderer. Score digits share one batch.
+using ParticleBatch = TouhouCtr::DanmakuRun<Ctr::Vertex>;
+
+struct SpriteBatch
+{
+    Ctr::Renderer &renderer;
+    Float2 scale, scroll;
+    ZunColor color;
+
+    ParticleBatch *particles = nullptr;
+
+    SpriteBatch(AnmManager &manager, const AnmVm &vm)
+        : renderer(*static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)),
+          scale(vm.prevScale.Lerp(vm.scale, g_RenderAlpha)),
+          scroll(vm.prevUvScrollPos.LerpUv(vm.uvScrollPos, g_RenderAlpha)),
+          color(manager.SpriteColor(&vm))
+    {
+    }
+
+    void Draw(AnmManager &manager, AnmVm &vm, bool snap, int &boundState) const
+    {
+        const auto &sprite = *vm.sprite;
+        const float dx = sprite.widthPx * scale.x * .5f;
+        const float dy = sprite.heightPx * scale.y * .5f;
+        float left = ((vm.anchor & 1) ? vm.pos.x : vm.pos.x - dx) + manager.offset.x;
+        float top = ((vm.anchor & 2) ? vm.pos.y : vm.pos.y - dy) + manager.offset.y;
+        float right = dx + vm.pos.x;
+        float bottom = dy + vm.pos.y;
+        if (vm.anchor & 1)
+            right += dx;
+        if (vm.anchor & 2)
+            bottom += dy;
+        right += manager.offset.x;
+        bottom += manager.offset.y;
+        if (snap)
+        {
+            const auto &grid = renderer.Grid();
+            if (grid.Unit())
+            {
+                using TouhouCtr::RoundHalfUp;
+                left = RoundHalfUp(left);
+                right = RoundHalfUp(right);
+                top = RoundHalfUp(top);
+                bottom = RoundHalfUp(bottom);
+            }
+            else
+            {
+                grid.Span(left, right - left, left, right);
+                grid.Span(top, bottom - top, top, bottom);
+            }
+        }
+        const auto &view = g_Supervisor.viewport;
+        if (std::max(left, right) < view.x || std::max(top, bottom) < view.y ||
+            std::min(left, right) > view.x + view.width || std::min(top, bottom) > view.y + view.height)
+            return;
+
+        Emit<false>(manager, vm, boundState, {left, top}, {right, top}, {left, bottom}, {right, bottom});
+    }
+
+    void DrawRotated(AnmManager &manager, AnmVm &vm, int &boundState) const
+    {
+        const float angle = vm.prevRotation.z == vm.rotation.z ? vm.rotation.z :
+            utils::LerpAngle(vm.prevRotation.z, vm.rotation.z, g_RenderAlpha);
+        const auto rotation = TouhouCtr::RotationFor(angle);
+        const float w = vm.sprite->widthPx * scale.x * .5f;
+        const float h = vm.sprite->heightPx * scale.y * .5f;
+        const float wc = w * rotation.cosine, ws = w * rotation.sine;
+        const float hc = h * rotation.cosine, hs = h * rotation.sine;
+        const auto corner = [&](float x, float y) {
+            x += vm.pos.x;
+            y += vm.pos.y;
+            if (vm.anchor & 1)
+                x += w;
+            if (vm.anchor & 2)
+                y += h;
+            return Float2{x + manager.offset.x, y + manager.offset.y};
+        };
+        const auto tl = corner(-wc + hs, -ws - hc);
+        const auto tr = corner(wc + hs, ws - hc);
+        const auto bl = corner(-wc - hs, -ws + hc);
+        const auto br = corner(wc - hs, ws + hc);
+        if (TouhouCtr::OutsideViewport(g_Supervisor.viewport, tl, tr, bl, br))
+            return;
+        Emit<true>(manager, vm, boundState, tl, tr, bl, br);
+    }
+
+    template <bool Rotated>
+    void Emit(AnmManager &manager, AnmVm &vm, int &boundState, Float2 tl, Float2 tr,
+              Float2 bl, Float2 br) const
+    {
+        const auto &sprite = *vm.sprite;
+        // A run can cross animation states. Use the displayed sprite's
+        // texture, blend and depth policy, including spawn and cancel VMs.
+        const int state = sprite.sourceFileIndex * 4 + vm.blendMode * 2 + vm.zWriteDisable;
+        if (boundState != state)
+        {
+            if (particles)
+                renderer.CommitParticleRun(*particles);
+            manager.PrepareSprite(&vm);
+            if (particles)
+                *particles = renderer.BeginParticleRun();
+            boundState = state;
+        }
+        else
+            ++manager.renderStateChangesThisFrame;
+        float u0 = sprite.uvStart.x + scroll.x, u1 = sprite.uvEnd.x + scroll.x;
+        float v0 = sprite.uvStart.y + scroll.y, v1 = sprite.uvEnd.y + scroll.y;
+        if (sprite.sourceFileIndex == ANM_FILE_PLAYER && !scroll.x && !scroll.y)
+        {
+            const float du = .5f / sprite.textureWidth, dv = .5f / sprite.textureHeight;
+            u0 += du;
+            u1 -= du;
+            v0 += dv;
+            v1 -= dv;
+        }
+        const float z = vm.pos.z;
+        auto *out = particles ? particles->Next() : renderer.ReserveQuad();
+        if (!out)
+            return;
+        if (!particles)
+            ++manager.spritesToDraw;
+        if constexpr (Rotated)
+            TouhouCtr::DanmakuQuad{{tl.x, tl.y}, {tr.x, tr.y}, {bl.x, bl.y}, {br.x, br.y},
+                                   z, u0, v0, u1, v1, color.color}.Write(out);
+        else
+            TouhouCtr::WriteRectangle(out, tl.x, br.x, tl.y, br.y, z, u0, v0, u1, v1, color.color);
+    }
+};
+}
+
 ZunResult AnmManager::DrawNoRotation(AnmVm *vm, bool snapToPixel)
 {
-    f32 centerY;
-    f32 centerX;
-
-    if (!vm->visible)
-    {
+    if (!vm->visible || !vm->active || !vm->color.bytes.a)
         return ZUN_ERROR;
-    }
+    int boundState = -1;
+    SpriteBatch(*this, *vm).Draw(*this, *vm, snapToPixel, boundState);
+    return ZUN_SUCCESS;
+}
 
-    if (!vm->active)
+void AnmManager::DrawParticleRun(AnmVm *const *sprites, unsigned count)
+{
+    ParticleBatch particles;
+    int boundState = -1;
+    for (unsigned i = 0; i < count; ++i)
     {
-        return ZUN_ERROR;
+        auto &vm = *sprites[i];
+        if (!vm.visible || !vm.active || !vm.color.bytes.a)
+            continue;
+        SpriteBatch batch(*this, vm);
+        if (count > 1)
+            batch.particles = &particles;
+        if (vm.rotation.z == 0.f && vm.prevRotation.z == 0.f)
+            batch.Draw(*this, vm, true, boundState);
+        else
+            batch.DrawRotated(*this, vm, boundState);
     }
+    auto &renderer = *static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice);
+    renderer.CommitParticleRun(particles);
+}
 
-    if (!vm->color.bytes.a)
+void AnmManager::DrawScoreDigits(AnmVm &vm, const u8 *digits, unsigned count, unsigned bank)
+{
+    const SpriteBatch run(*this, vm);
+    int boundState = -1;
+    while (count)
     {
-        return ZUN_ERROR;
+        const unsigned digit = digits[--count];
+        vm.sprite = &sprites[digit == 10 ? digit : digit + bank];
+        if (vm.visible && vm.active && vm.color.bytes.a)
+            run.Draw(*this, vm, true, boundState);
+        vm.pos.x += 8.0f;
     }
-
-    Float2 drawScale = vm->prevScale.Lerp(vm->scale, g_RenderAlpha);
-
-    centerX = vm->sprite->widthPx * drawScale.x / 2.0f;
-    centerY = vm->sprite->heightPx * drawScale.y / 2.0f;
-
-    if ((vm->anchor & 1) == 0)
-    {
-        g_QuadVertices[0].pos.x = g_QuadVertices[2].pos.x = vm->pos.x - centerX;
-        g_QuadVertices[1].pos.x = g_QuadVertices[3].pos.x = centerX + vm->pos.x;
-    }
-    else
-    {
-        g_QuadVertices[0].pos.x = g_QuadVertices[2].pos.x = vm->pos.x;
-        g_QuadVertices[1].pos.x = g_QuadVertices[3].pos.x = centerX + vm->pos.x + centerX;
-    }
-
-    if ((vm->anchor & 2) == 0)
-    {
-        g_QuadVertices[0].pos.y = g_QuadVertices[1].pos.y = vm->pos.y - centerY;
-        g_QuadVertices[2].pos.y = g_QuadVertices[3].pos.y = centerY + vm->pos.y;
-    }
-    else
-    {
-        g_QuadVertices[0].pos.y = g_QuadVertices[1].pos.y = vm->pos.y;
-        g_QuadVertices[2].pos.y = g_QuadVertices[3].pos.y = centerY + vm->pos.y + centerY;
-    }
-
-    g_QuadVertices[0].pos.z = g_QuadVertices[1].pos.z = g_QuadVertices[2].pos.z =
-        g_QuadVertices[3].pos.z = vm->pos.z;
-
-    return DrawInner(vm, snapToPixel ? 1 : 0);
 }
 
 void AnmManager::TranslateRotation(VertexTex1DiffuseXyzrhw *vertex, f32 width, f32 height, f32 sine,
@@ -875,115 +981,13 @@ void AnmManager::TranslateRotation(VertexTex1DiffuseXyzrhw *vertex, f32 width, f
 
 ZunResult AnmManager::Draw(AnmVm *vm)
 {
-    f32 cosZ;
-    f32 sinZ;
-    f32 xOffset;
-    f32 yOffset;
-    f32 z;
-    f32 width;
-    f32 height;
-
     if (vm->rotation.z == 0.0f && vm->prevRotation.z == 0.0f)
-    {
         return DrawNoRotation(vm);
-    }
-    if (!vm->visible)
-    {
+    if (!vm->visible || !vm->active || !vm->color.bytes.a)
         return ZUN_ERROR;
-    }
-    if (!vm->active)
-    {
-        return ZUN_ERROR;
-    }
-    if (!vm->color.bytes.a)
-    {
-        return ZUN_ERROR;
-    }
-
-    f32 drawRotZ = utils::LerpAngle(vm->prevRotation.z, vm->rotation.z, g_RenderAlpha);
-    Float2 drawScale = vm->prevScale.Lerp(vm->scale, g_RenderAlpha);
-
-    z = drawRotZ;
-    sincosf(&sinZ, &cosZ, z);
-    xOffset = vm->pos.x;
-    yOffset = vm->pos.y;
-    width = vm->sprite->widthPx * drawScale.x / 2.0f;
-    height = vm->sprite->heightPx * drawScale.y / 2.0f;
-
-    TranslateRotation(&g_QuadVertices[0], -width, -height, sinZ, cosZ, xOffset, yOffset);
-    TranslateRotation(&g_QuadVertices[1], width, -height, sinZ, cosZ, xOffset, yOffset);
-    TranslateRotation(&g_QuadVertices[2], -width, height, sinZ, cosZ, xOffset, yOffset);
-    TranslateRotation(&g_QuadVertices[3], width, height, sinZ, cosZ, xOffset, yOffset);
-
-    g_QuadVertices[0].pos.z = g_QuadVertices[1].pos.z = g_QuadVertices[2].pos.z =
-        g_QuadVertices[3].pos.z = vm->pos.z;
-    if ((vm->anchor & 1) != 0)
-    {
-        g_QuadVertices[0].pos.x += width;
-        g_QuadVertices[1].pos.x += width;
-        g_QuadVertices[2].pos.x += width;
-        g_QuadVertices[3].pos.x += width;
-    }
-    if ((vm->anchor & 2) != 0)
-    {
-        g_QuadVertices[0].pos.y += height;
-        g_QuadVertices[1].pos.y += height;
-        g_QuadVertices[2].pos.y += height;
-        g_QuadVertices[3].pos.y += height;
-    }
-
-    return DrawInner(vm, 0);
-}
-
-ZunResult AnmManager::DrawFacingCamera(AnmVm *vm)
-{
-    f32 centerY;
-    f32 centerX;
-
-    if (!vm->visible)
-    {
-        return ZUN_ERROR;
-    }
-    if (!vm->active)
-    {
-        return ZUN_ERROR;
-    }
-    if (!vm->color.bytes.a)
-    {
-        return ZUN_ERROR;
-    }
-
-    Float2 drawScale = vm->prevScale.Lerp(vm->scale, g_RenderAlpha);
-
-    centerX = vm->sprite->widthPx * drawScale.x / 2.0f;
-    centerY = vm->sprite->heightPx * drawScale.y / 2.0f;
-
-    if ((vm->anchor & 1) == 0)
-    {
-        g_QuadVertices[0].pos.x = g_QuadVertices[2].pos.x = vm->pos.x - centerX;
-        g_QuadVertices[1].pos.x = g_QuadVertices[3].pos.x = centerX + vm->pos.x;
-    }
-    else
-    {
-        g_QuadVertices[0].pos.x = g_QuadVertices[2].pos.x = vm->pos.x;
-        g_QuadVertices[1].pos.x = g_QuadVertices[3].pos.x = centerX + vm->pos.x + centerX;
-    }
-
-    if ((vm->anchor & 2) == 0)
-    {
-        g_QuadVertices[0].pos.y = g_QuadVertices[1].pos.y = vm->pos.y - centerY;
-        g_QuadVertices[2].pos.y = g_QuadVertices[3].pos.y = centerY + vm->pos.y;
-    }
-    else
-    {
-        g_QuadVertices[0].pos.y = g_QuadVertices[1].pos.y = vm->pos.y;
-        g_QuadVertices[2].pos.y = g_QuadVertices[3].pos.y = centerY + vm->pos.y + centerY;
-    }
-
-    g_QuadVertices[0].pos.z = g_QuadVertices[1].pos.z = g_QuadVertices[2].pos.z =
-        g_QuadVertices[3].pos.z = vm->pos.z;
-
-    return DrawInner(vm, 0);
+    int boundState = -1;
+    SpriteBatch(*this, *vm).DrawRotated(*this, *vm, boundState);
+    return ZUN_SUCCESS;
 }
 
 ZunResult AnmManager::CalcBillboardTransform(AnmVm *vm)
@@ -1082,7 +1086,7 @@ ZunResult AnmManager::DrawBillboard(AnmVm *vm)
         return ZUN_ERROR;
     }
 
-    return DrawInner(vm, 0);
+    return DrawInner(vm);
 }
 
 static ZunMatrix BuildInterpolatedTransform(const AnmVm *vm)
@@ -1200,7 +1204,7 @@ ZunResult AnmManager::DrawProjected(AnmVm *vm)
     }
 
     CalcProjectedTransform(vm);
-    return DrawInner(vm, 0);
+    return DrawInner(vm);
 }
 
 ZunResult AnmManager::Draw3(AnmVm *vm)
@@ -1259,26 +1263,13 @@ ZunResult AnmManager::Draw3(AnmVm *vm)
 
     world = vm->skipTransform == 0 ? BuildInterpolatedTransform(vm) : vm->worldTransformMatrix;
 
-    if ((vm->anchor & 1) == 0)
-    {
-        world.m[3][0] = vm->pos.x;
-    }
-    else
-    {
-        world.m[3][0] = fabsf(vm->sprite->widthPx * drawScale.x / 2.0f) + vm->pos.x;
-    }
-
-    if ((vm->anchor & 2) == 0)
-    {
-        world.m[3][1] = vm->pos.y;
-    }
-    else
-    {
-        world.m[3][1] = fabsf(vm->sprite->heightPx * drawScale.y / 2.0f) + vm->pos.y;
-    }
-
-    world.m[3][0] += this->offset.x;
-    world.m[3][1] += this->offset.y;
+    Float2 anchorOffset{0.f, 0.f};
+    if (vm->anchor & 1)
+        anchorOffset.x = fabsf(vm->sprite->widthPx * drawScale.x / 2.0f);
+    if (vm->anchor & 2)
+        anchorOffset.y = fabsf(vm->sprite->heightPx * drawScale.y / 2.0f);
+    world.m[3][0] = (anchorOffset.x + vm->pos.x) + offset.x;
+    world.m[3][1] = (anchorOffset.y + vm->pos.y) + offset.y;
 
     SetRenderStateForVm(vm);
     world.m[3][2] = vm->pos.z;
@@ -1294,6 +1285,16 @@ ZunResult AnmManager::Draw3(AnmVm *vm)
 
         uv.m[2][0] = vm->sprite->uvStart.x + drawUv.x;
         uv.m[2][1] = vm->sprite->uvStart.y + drawUv.y;
+        if (vm->activeSpriteIdx == ANM_OFFSET_STAGE_BG && g_GameManager.currentStage == STAGE2)
+        {
+            // Keep the coarsest 4x4 mip footprint inside the ground tile.
+            const float inset = 1.f / vm->sprite->textureWidth;
+            for (int axis = 0; axis < 2; ++axis)
+            {
+                uv.m[2][axis] += inset;
+                uv.m[axis][axis] -= 2.f * inset;
+            }
+        }
 
         g_Supervisor.gfxDevice->SetTransformMatrix(MATRIX_TEXTURE, uv);
 
@@ -1312,15 +1313,7 @@ ZunResult AnmManager::Draw3(AnmVm *vm)
         this->currentVertexShader = 2;
     }
 
-    if (!g_Supervisor.cfg.noVertexBuffers)
-    {
-        g_Supervisor.gfxDevice->DrawPrimitive(PRIM_TRIANGLE_STRIP, 0, 2);
-    }
-    else
-    {
-        g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, g_Quad3DFallback,
-                                                sizeof(VertexTex1DiffuseXyz));
-    }
+    static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->DrawStageQuad(vm, anchorOffset);
     return ZUN_SUCCESS;
 }
 
@@ -1430,12 +1423,121 @@ i32 *AnmVm::GetVar(i32 *paramId, u16 mask, u32 idx)
     }
 }
 
+void AnmManager::AdvanceInterpolations(AnmVm *vm)
+{
+    // Interpolation channels are independent and run in ascending script order.
+    for (unsigned pending = vm->activeInterpolations; pending; pending &= pending - 1)
+    {
+        const int i = std::countr_zero(pending);
+        float t;
+        vm->interpStartTimes[i]++;
+        if (vm->interpStartTimes[i] >= vm->interpEndTimes[i].GetCurrent())
+        {
+            t = 1.0f;
+            vm->SetInterpolationEnd(i, 0);
+        }
+        else
+        {
+            t = vm->interpStartTimes[i].AsFloat() / vm->interpEndTimes[i].AsFloat();
+        }
+        switch (vm->easeModes[i])
+        {
+        case ANM_EASE_IN_QUAD:
+            t = t * t;
+            break;
+        case ANM_EASE_IN_CUBIC:
+            t = t * t * t;
+            break;
+        case ANM_EASE_IN_QUART:
+            t = t * t;
+            t = t * t;
+            break;
+        case ANM_EASE_OUT_QUAD:
+            t = 1.0f - t;
+            t = t * t;
+            t = 1.0f - t;
+            break;
+        case ANM_EASE_OUT_CUBIC:
+            t = 1.0f - t;
+            t = t * t * t;
+            t = 1.0f - t;
+            break;
+        case ANM_EASE_OUT_QUART:
+            t = 1.0f - t;
+            t = t * t;
+            t = t * t;
+            t = 1.0f - t;
+            break;
+        }
+        switch (i)
+        {
+        case 0:
+            if (!vm->useOffset)
+            {
+                vm->pos.x = (vm->posInterpFinal.x - vm->posInterpInitial.x) * t +
+                            vm->posInterpInitial.x;
+                vm->pos.y = (vm->posInterpFinal.y - vm->posInterpInitial.y) * t +
+                            vm->posInterpInitial.y;
+                vm->pos.z = (vm->posInterpFinal.z - vm->posInterpInitial.z) * t +
+                            vm->posInterpInitial.z;
+            }
+            else
+            {
+                vm->offset.x = (vm->posInterpFinal.x - vm->posInterpInitial.x) * t +
+                               vm->posInterpInitial.x;
+                vm->offset.y = (vm->posInterpFinal.y - vm->posInterpInitial.y) * t +
+                               vm->posInterpInitial.y;
+                vm->offset.z = (vm->posInterpFinal.z - vm->posInterpInitial.z) * t +
+                               vm->posInterpInitial.z;
+            }
+            break;
+        case 1:
+            vm->color.bytes.r = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.r -
+                                           (i32)vm->colorInterpInitialColor.bytes.r) *
+                                         t +
+                                     (f32)vm->colorInterpInitialColor.bytes.r);
+            vm->color.bytes.g = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.g -
+                                           (i32)vm->colorInterpInitialColor.bytes.g) *
+                                         t +
+                                     (f32)vm->colorInterpInitialColor.bytes.g);
+            vm->color.bytes.b = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.b -
+                                           (i32)vm->colorInterpInitialColor.bytes.b) *
+                                         t +
+                                     (f32)vm->colorInterpInitialColor.bytes.b);
+            break;
+        case 2:
+            vm->color.bytes.a = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.a -
+                                           (i32)vm->colorInterpInitialColor.bytes.a) *
+                                         t +
+                                     (f32)vm->colorInterpInitialColor.bytes.a);
+            break;
+        case 3:
+            vm->rotation.x = utils::AddNormalizeAngle(
+                (vm->rotateInterpFinal.x - vm->rotateInterpInitial.x) * t,
+                vm->rotateInterpInitial.x);
+            vm->rotation.y = utils::AddNormalizeAngle(
+                (vm->rotateInterpFinal.y - vm->rotateInterpInitial.y) * t,
+                vm->rotateInterpInitial.y);
+            vm->rotation.z = utils::AddNormalizeAngle(
+                (vm->rotateInterpFinal.z - vm->rotateInterpInitial.z) * t,
+                vm->rotateInterpInitial.z);
+            vm->updateRotation = 1;
+            break;
+        case 4:
+            vm->scale.x = (vm->scaleInterpFinal.x - vm->scaleInterpInitial.x) * t +
+                          vm->scaleInterpInitial.x;
+            vm->scale.y = (vm->scaleInterpFinal.y - vm->scaleInterpInitial.y) * t +
+                          vm->scaleInterpInitial.y;
+            vm->updateScale = 1;
+            break;
+        }
+    }
+}
+
 i32 AnmManager::ExecuteScript(AnmVm *vm)
 {
     AnmRawInstr *instr;
     AnmRawInstr *nextInstr;
-    i32 i;
-    f32 t;
 
 #define GET_INT_PTR(argIdx) vm->GetVar(&instr->args[argIdx].i, instr->flags, argIdx)
 
@@ -1527,18 +1629,20 @@ WHY_NOT_JUST_CONTINUE:
             vm->updateRotation = 1;
             break;
         case ANM_SET_ANGLE_VEL:
+            vm->rotates = 1;
             vm->angleVel.x = GET_FLOAT_VALUE(0);
             vm->angleVel.y = GET_FLOAT_VALUE(1);
             vm->angleVel.z = GET_FLOAT_VALUE(2);
             vm->updateRotation = 1;
             break;
         case ANM_SET_SCALE_SPEED:
+            vm->grows = 1;
             vm->scaleGrowth.x = GET_FLOAT_VALUE(0);
             vm->scaleGrowth.y = GET_FLOAT_VALUE(1);
             break;
         case ANM_INTERP_SCALE:
             vm->interpStartTimes[4] = 0;
-            vm->interpEndTimes[4] = GET_INT_VALUE(2);
+            vm->SetInterpolationEnd(4, GET_INT_VALUE(2));
             vm->easeModes[4] = 0;
             vm->scaleInterpInitial = vm->scale;
             vm->scaleInterpFinal.x = GET_FLOAT_VALUE(0);
@@ -1548,7 +1652,7 @@ WHY_NOT_JUST_CONTINUE:
             vm->colorInterpInitialColor.bytes.a = vm->color.bytes.a;
             vm->colorInterpFinalColor.bytes.a = instr->args[0].b[0];
             vm->interpStartTimes[2] = 0;
-            vm->interpEndTimes[2] = GET_INT_VALUE(1);
+            vm->SetInterpolationEnd(2, GET_INT_VALUE(1));
             vm->easeModes[2] = 0;
             break;
         case ANM_SET_BLEND:
@@ -1583,7 +1687,7 @@ WHY_NOT_JUST_CONTINUE:
             }
             vm->posInterpFinal =
                 ZunVec3(GET_FLOAT_VALUE(0), GET_FLOAT_VALUE(1), GET_FLOAT_VALUE(2));
-            vm->interpEndTimes[0] = GET_INT_VALUE(3);
+            vm->SetInterpolationEnd(0, GET_INT_VALUE(3));
             vm->interpStartTimes[0] = 0;
             break;
         case ANM_WAIT:
@@ -1651,6 +1755,7 @@ WHY_NOT_JUST_CONTINUE:
             vm->autoRotate = instr->args[0].us[0];
             break;
         case ANM_SET_SCROLL_POS_X:
+            vm->scrolls = 1;
             vm->uvScrollPos.x += GET_FLOAT_VALUE(0);
             if (vm->uvScrollPos.x >= 1.0f)
             {
@@ -1665,6 +1770,7 @@ WHY_NOT_JUST_CONTINUE:
             }
             break;
         case ANM_SET_SCROLL_POS_Y:
+            vm->scrolls = 1;
             vm->uvScrollPos.y += GET_FLOAT_VALUE(0);
             if (vm->uvScrollPos.y >= 1.0f)
             {
@@ -1679,9 +1785,11 @@ WHY_NOT_JUST_CONTINUE:
             }
             break;
         case ANM_SET_SCROLLVEL_X:
+            vm->scrolls = 1;
             vm->uvScrollVel.x = GET_FLOAT_VALUE(0);
             break;
         case ANM_SET_SCROLLVEL_Y:
+            vm->scrolls = 1;
             vm->uvScrollVel.y = GET_FLOAT_VALUE(0);
             break;
         case ANM_SET_ZWRITE_DISABLE:
@@ -1692,7 +1800,7 @@ WHY_NOT_JUST_CONTINUE:
             break;
         case ANM_INTERP_POS:
             vm->interpStartTimes[0] = 0;
-            vm->interpEndTimes[0] = GET_INT_VALUE(0);
+            vm->SetInterpolationEnd(0, GET_INT_VALUE(0));
             vm->easeModes[0] = instr->args[1].b[0];
             if (!vm->useOffset)
             {
@@ -1708,7 +1816,7 @@ WHY_NOT_JUST_CONTINUE:
             break;
         case ANM_INTERP_COLOR:
             vm->interpStartTimes[1] = 0;
-            vm->interpEndTimes[1] = GET_INT_VALUE(0);
+            vm->SetInterpolationEnd(1, GET_INT_VALUE(0));
             vm->easeModes[1] = instr->args[1].b[0];
             vm->colorInterpInitialColor.bytes.r = vm->color.bytes.r;
             vm->colorInterpInitialColor.bytes.g = vm->color.bytes.g;
@@ -1719,14 +1827,14 @@ WHY_NOT_JUST_CONTINUE:
             break;
         case ANM_INTERP_ALPHA:
             vm->interpStartTimes[2] = 0;
-            vm->interpEndTimes[2] = GET_INT_VALUE(0);
+            vm->SetInterpolationEnd(2, GET_INT_VALUE(0));
             vm->easeModes[2] = instr->args[1].b[0];
             vm->colorInterpInitialColor.bytes.a = vm->color.bytes.a;
             vm->colorInterpFinalColor.bytes.a = instr->args[2].b[0];
             break;
         case ANM_INTERP_ROTATE:
             vm->interpStartTimes[3] = 0;
-            vm->interpEndTimes[3] = GET_INT_VALUE(0);
+            vm->SetInterpolationEnd(3, GET_INT_VALUE(0));
             vm->easeModes[3] = instr->args[1].b[0];
             vm->rotateInterpInitial = vm->rotation;
             vm->rotateInterpFinal.x = GET_FLOAT_VALUE(2);
@@ -1736,7 +1844,7 @@ WHY_NOT_JUST_CONTINUE:
             break;
         case ANM_INTERP_SCALE_2:
             vm->interpStartTimes[4] = 0;
-            vm->interpEndTimes[4] = GET_INT_VALUE(0);
+            vm->SetInterpolationEnd(4, GET_INT_VALUE(0));
             vm->easeModes[4] = instr->args[1].b[0];
             vm->scaleInterpInitial = vm->scale;
             vm->scaleInterpFinal.x = GET_FLOAT_VALUE(2);
@@ -1918,163 +2026,74 @@ WHY_NOT_JUST_CONTINUE:
     }
 
 stop:
-    if (vm->angleVel.x != 0.0f)
+    AdvanceChannels(vm, false);
+    return 0;
+}
+
+// Particle motion is script-driven. Other VMs can also receive scroll
+// offsets directly from the game, so they retain the full update.
+void AnmManager::AdvanceChannels(AnmVm *vm, bool particle)
+{
+    if (!particle || vm->rotates)
     {
-        vm->rotation.x = utils::AddNormalizeAngle(
-            vm->rotation.x, g_Supervisor.effectiveFramerateMultiplier * vm->angleVel.x);
-        vm->updateRotation = 1;
-    }
-    if (vm->angleVel.y != 0.0f)
-    {
-        vm->rotation.y = utils::AddNormalizeAngle(
-            vm->rotation.y, g_Supervisor.effectiveFramerateMultiplier * vm->angleVel.y);
-        vm->updateRotation = 1;
-    }
-    if (vm->angleVel.z != 0.0f)
-    {
-        vm->rotation.z = utils::AddNormalizeAngle(
-            vm->rotation.z, g_Supervisor.effectiveFramerateMultiplier * vm->angleVel.z);
-        vm->updateRotation = 1;
-    }
-    for (i = 0; i < ARRAY_SIZE_SIGNED(vm->interpStartTimes); i++)
-    {
-        if (vm->interpEndTimes[i] > 0)
+        if (vm->angleVel.x != 0.0f)
         {
-            vm->interpStartTimes[i]++;
-            if (vm->interpStartTimes[i] >= vm->interpEndTimes[i].GetCurrent())
-            {
-                t = 1.0f;
-                vm->interpEndTimes[i] = 0;
-            }
-            else
-            {
-                t = vm->interpStartTimes[i].AsFloat() / vm->interpEndTimes[i].AsFloat();
-            }
-            switch (vm->easeModes[i])
-            {
-            case ANM_EASE_IN_QUAD:
-                t = t * t;
-                break;
-            case ANM_EASE_IN_CUBIC:
-                t = t * t * t;
-                break;
-            case ANM_EASE_IN_QUART:
-                t = t * t;
-                t = t * t;
-                break;
-            case ANM_EASE_OUT_QUAD:
-                t = 1.0f - t;
-                t = t * t;
-                t = 1.0f - t;
-                break;
-            case ANM_EASE_OUT_CUBIC:
-                t = 1.0f - t;
-                t = t * t * t;
-                t = 1.0f - t;
-                break;
-            case ANM_EASE_OUT_QUART:
-                t = 1.0f - t;
-                t = t * t;
-                t = t * t;
-                t = 1.0f - t;
-                break;
-            }
-            switch (i)
-            {
-            case 0:
-                if (!vm->useOffset)
-                {
-                    vm->pos.x = (vm->posInterpFinal.x - vm->posInterpInitial.x) * t +
-                                vm->posInterpInitial.x;
-                    vm->pos.y = (vm->posInterpFinal.y - vm->posInterpInitial.y) * t +
-                                vm->posInterpInitial.y;
-                    vm->pos.z = (vm->posInterpFinal.z - vm->posInterpInitial.z) * t +
-                                vm->posInterpInitial.z;
-                }
-                else
-                {
-                    vm->offset.x = (vm->posInterpFinal.x - vm->posInterpInitial.x) * t +
-                                   vm->posInterpInitial.x;
-                    vm->offset.y = (vm->posInterpFinal.y - vm->posInterpInitial.y) * t +
-                                   vm->posInterpInitial.y;
-                    vm->offset.z = (vm->posInterpFinal.z - vm->posInterpInitial.z) * t +
-                                   vm->posInterpInitial.z;
-                }
-                break;
-            case 1:
-                vm->color.bytes.r = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.r -
-                                               (i32)vm->colorInterpInitialColor.bytes.r) *
-                                             t +
-                                         (f32)vm->colorInterpInitialColor.bytes.r);
-                vm->color.bytes.g = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.g -
-                                               (i32)vm->colorInterpInitialColor.bytes.g) *
-                                             t +
-                                         (f32)vm->colorInterpInitialColor.bytes.g);
-                vm->color.bytes.b = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.b -
-                                               (i32)vm->colorInterpInitialColor.bytes.b) *
-                                             t +
-                                         (f32)vm->colorInterpInitialColor.bytes.b);
-                break;
-            case 2:
-                vm->color.bytes.a = (u8)((f32)((i32)vm->colorInterpFinalColor.bytes.a -
-                                               (i32)vm->colorInterpInitialColor.bytes.a) *
-                                             t +
-                                         (f32)vm->colorInterpInitialColor.bytes.a);
-                break;
-            case 3:
-                vm->rotation.x = utils::AddNormalizeAngle(
-                    (vm->rotateInterpFinal.x - vm->rotateInterpInitial.x) * t,
-                    vm->rotateInterpInitial.x);
-                vm->rotation.y = utils::AddNormalizeAngle(
-                    (vm->rotateInterpFinal.y - vm->rotateInterpInitial.y) * t,
-                    vm->rotateInterpInitial.y);
-                vm->rotation.z = utils::AddNormalizeAngle(
-                    (vm->rotateInterpFinal.z - vm->rotateInterpInitial.z) * t,
-                    vm->rotateInterpInitial.z);
-                vm->updateRotation = 1;
-                break;
-            case 4:
-                vm->scale.x = (vm->scaleInterpFinal.x - vm->scaleInterpInitial.x) * t +
-                              vm->scaleInterpInitial.x;
-                vm->scale.y = (vm->scaleInterpFinal.y - vm->scaleInterpInitial.y) * t +
-                              vm->scaleInterpInitial.y;
-                vm->updateScale = 1;
-                break;
-            }
+            vm->rotation.x = utils::AddNormalizeAngle(
+                vm->rotation.x, g_Supervisor.effectiveFramerateMultiplier * vm->angleVel.x);
+            vm->updateRotation = 1;
+        }
+        if (vm->angleVel.y != 0.0f)
+        {
+            vm->rotation.y = utils::AddNormalizeAngle(
+                vm->rotation.y, g_Supervisor.effectiveFramerateMultiplier * vm->angleVel.y);
+            vm->updateRotation = 1;
+        }
+        if (vm->angleVel.z != 0.0f)
+        {
+            vm->rotation.z = utils::AddNormalizeAngle(
+                vm->rotation.z, g_Supervisor.effectiveFramerateMultiplier * vm->angleVel.z);
+            vm->updateRotation = 1;
         }
     }
-    if (vm->scaleGrowth.y != 0.0f)
+    if (vm->activeInterpolations)
+        AdvanceInterpolations(vm);
+    if (!particle || vm->grows)
     {
-        vm->scale.y += g_Supervisor.effectiveFramerateMultiplier * vm->scaleGrowth.y;
-        vm->updateScale = 1;
+        if (vm->scaleGrowth.y != 0.0f)
+        {
+            vm->scale.y += g_Supervisor.effectiveFramerateMultiplier * vm->scaleGrowth.y;
+            vm->updateScale = 1;
+        }
+        if (vm->scaleGrowth.x != 0.0f)
+        {
+            vm->scale.x += g_Supervisor.effectiveFramerateMultiplier * vm->scaleGrowth.x;
+            vm->updateScale = 1;
+            vm->updateRotation = 1;
+        }
     }
-    if (vm->scaleGrowth.x != 0.0f)
+    if (!particle || vm->scrolls)
     {
-        vm->scale.x += g_Supervisor.effectiveFramerateMultiplier * vm->scaleGrowth.x;
-        vm->updateScale = 1;
-        vm->updateRotation = 1;
-    }
-    vm->uvScrollPos.x += vm->uvScrollVel.x;
-    if (vm->uvScrollPos.x >= 1.0f)
-    {
-        vm->uvScrollPos.x -= 1.0f;
-    }
-    else if (vm->uvScrollPos.x < 0.0f)
-    {
-        vm->uvScrollPos.x += 1.0f;
-    }
-    vm->uvScrollPos.y += vm->uvScrollVel.y;
-    if (vm->uvScrollPos.y >= 1.0f)
-    {
-        vm->uvScrollPos.y -= 1.0f;
-    }
-    else if (vm->uvScrollPos.y < 0.0f)
-    {
-        vm->uvScrollPos.y += 1.0f;
+        vm->uvScrollPos.x += vm->uvScrollVel.x;
+        if (vm->uvScrollPos.x >= 1.0f)
+        {
+            vm->uvScrollPos.x -= 1.0f;
+        }
+        else if (vm->uvScrollPos.x < 0.0f)
+        {
+            vm->uvScrollPos.x += 1.0f;
+        }
+        vm->uvScrollPos.y += vm->uvScrollVel.y;
+        if (vm->uvScrollPos.y >= 1.0f)
+        {
+            vm->uvScrollPos.y -= 1.0f;
+        }
+        else if (vm->uvScrollPos.y < 0.0f)
+        {
+            vm->uvScrollPos.y += 1.0f;
+        }
     }
     vm->currentTimeInScript++;
     this->scriptTicksThisFrame++;
-    return 0;
 }
 
 void AnmManager::DrawTextToSprite(u32 spriteDstIdx, i32 x, i32 y, i32 width, i32 height,

@@ -1,4 +1,5 @@
 #include "Chain.hpp"
+#include <touhou_ctr/Profiler.hpp>
 
 #include <stddef.h>
 
@@ -134,7 +135,12 @@ restart_from_first_job:
         if (current->callback)
         {
         execute_again:
-            switch (current->callback(current->arg))
+            ChainCallbackResult result;
+            {
+                TouhouCtr::Profiler::CallbackScope timing(TouhouCtr::Profiler::Phase::Update, current->priority);
+                result = ChainCallbackResult(current->callback(current->arg));
+            }
+            switch (result)
             {
             case CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB:
                 next = current;
@@ -175,7 +181,12 @@ i32 Chain::RunDrawChain()
         if (current->callback)
         {
         execute_again:
-            switch (current->callback(current->arg))
+            ChainCallbackResult result;
+            {
+                TouhouCtr::Profiler::CallbackScope timing(TouhouCtr::Profiler::Phase::Draw, current->priority);
+                result = ChainCallbackResult(current->callback(current->arg));
+            }
+            switch (result)
             {
             case CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB:
                 next = current;

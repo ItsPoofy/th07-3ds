@@ -1,3 +1,4 @@
+#include <touhou_ctr/Log.hpp>
 #include "AssetRoot.hpp"
 #include "AudioAssetFormat.hpp"
 #include <vector>
@@ -122,10 +123,10 @@ ZunResult SoundPlayer::InitializeSound()
 {
     if (R_FAILED(ndspInit()))
     {
-        Ctr::Log("DSP unavailable");
+        TouhouCtr::Log::Audio("%s", "DSP unavailable");
         return ZUN_ERROR;
     }
-    Ctr::Log("DSP ready");
+    TouhouCtr::Log::Audio("%s", "DSP ready");
     ready = true;
     ndspSetOutputMode(NDSP_OUTPUT_STEREO);
     // The default cubic curve also changes loud solo music.
@@ -134,7 +135,7 @@ ZunResult SoundPlayer::InitializeSound()
     triggered = 0;
     if (!CtrSfx::Initialize(Ctr::settings.sfx * 10))
     {
-        Ctr::Log("PCM16 mixer unavailable");
+        TouhouCtr::Log::Audio("%s", "PCM16 mixer unavailable");
         Release();
         return ZUN_ERROR;
     }
@@ -239,7 +240,7 @@ static bool StartStream(unsigned index, bool paused)
     LightEvent_Init(&stopMusic, RESET_STICKY);
     musicWorker = threadCreate(StreamMusic, nullptr, 32 * 1024, 0x30, -1, false);
     if (!musicWorker)
-        Ctr::Log("Music worker unavailable, using synchronous refills");
+        TouhouCtr::Log::Audio("%s", "Music worker unavailable, using synchronous refills");
     return true;
 }
 bool SoundPlayer::MusicPosition(float &seconds, float &duration)
@@ -310,14 +311,14 @@ ZunResult SoundPlayer::LoadBGM(i32 index)
     if (!ReadTrack(fmt) || !StartStream(0, false))
     {
         StopBGM();
-        Ctr::Log("Failed to start DSP-ADPCM stream");
+        TouhouCtr::Log::Audio("%s", "Failed to start DSP-ADPCM stream");
         return ZUN_ERROR;
     }
     curBgmIdx = index;
     static bool logged = false;
     if (!logged)
     {
-        Ctr::Log(path.c_str());
+        TouhouCtr::Log::Audio("%s", path.c_str());
         logged = true;
     }
     return ZUN_SUCCESS;
@@ -378,11 +379,11 @@ ZunResult SoundPlayer::InitSoundBuffers()
         const auto *path = g_SFXList[SOUND_BUFFER_IDX_VOL[id].bufferIdx];
         if (LoadSound(id, path) != ZUN_SUCCESS)
         {
-            Ctr::Log(path);
+            TouhouCtr::Log::Audio("%s", path);
             return ZUN_ERROR;
         }
     }
-    Ctr::Log("38-voice PCM16 mixer ready");
+    TouhouCtr::Log::Audio("%s", "38-voice PCM16 mixer ready");
     return ZUN_SUCCESS;
 }
 void SoundPlayer::PlaySoundByIdx(i32 id, u32)

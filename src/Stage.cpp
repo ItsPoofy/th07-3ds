@@ -1,4 +1,7 @@
+#include <touhou_ctr/StageVisibility.hpp>
 #include "Stage.hpp"
+#include "ctr/Renderer.hpp"
+#include <cmath>
 
 #include "AnmIdx.hpp"
 #include "AnmManager.hpp"
@@ -778,6 +781,7 @@ ZunResult Stage::DeletedCallback(Stage *arg)
     g_AnmManager->ReleaseAnm(ANM_FILE_STAGE4_BG3);
     g_AnmManager->ReleaseAnm(ANM_FILE_STAGE4_BG4);
     g_AnmManager->ReleaseAnm(ANM_FILE_STAGE4_BG5);
+    SAFE_DELETE_ARRAY(arg->renderInstances);
     SAFE_DELETE_ARRAY(arg->objects);
     SAFE_FREE(arg->quadVms);
     SAFE_FREE(arg->stdData);
@@ -838,7 +842,7 @@ ZunResult Stage::LoadStageData(const char *stdPath)
 
     this->objectsCount = this->stdData->objectsCount;
     this->quadCount = this->stdData->quadCount;
-    this->objectInstances = (StdRawInstance *)(this->stdData->facesOffset + (u8 *)this->stdData);
+    const auto *instances = (const StdRawInstance *)(this->stdData->facesOffset + (u8 *)this->stdData);
     this->beginningOfScript = (StdRawInstr *)(this->stdData->scriptOffset + (u8 *)this->stdData);
 
     u32 *offsets = (u32 *)(this->stdData + 1);
@@ -847,6 +851,21 @@ ZunResult Stage::LoadStageData(const char *stdPath)
     {
         this->objects[i] = (StdRawObject *)((u8 *)this->stdData + offsets[i]);
     }
+    // Instances and bounds are fixed for the stage. Keep file order within
+    // each layer so translucent objects still blend in the same sequence.
+    unsigned count = 0;
+    while (instances[count].id >= 0)
+        ++count;
+    renderInstances = new RenderInstance[count];
+    layers.Prepare(renderInstances, count,
+                   [&](unsigned i) { return objects[instances[i].id]->zLevel; },
+                   [&](unsigned i) {
+                       const auto &instance = instances[i];
+                       auto *object = objects[instance.id];
+                       return RenderInstance{object, &instance, object->pos + instance.pos,
+                                             object->size * 0.5f, object->size.Length() * 0.5f + 880.0f};
+                   });
+
     this->quadVms = (AnmVm *)malloc(this->quadCount * sizeof(AnmVm));
     for (i = 0, vmIdx = 0; i < this->objectsCount; i++)
     {
@@ -908,198 +927,164 @@ i32 Stage::RenderObjects(i32 zLevel)
 {
     ZunColor origColor;
     f32 var_98;
-    ZunVec3 projectSrc;
-    f32 radius;
-    StdRawQuadBasic *curQuad;
     ZunVec3 diffPos;
     ZunVec3 quadPos;
-    ZunVec3 viewDir;
-    f32 dotProd;
-    StdRawObject *obj;
-    ZunMatrix worldMatrix;
-    i32 fogState;
-    StdRawInstance *instance;
     AnmVm *curQuadVm;
+    i32 fogState = 255;
 
-    instance = this->objectInstances;
-    projectSrc.x = 0.0f;
-    projectSrc.y = 0.0f;
-    projectSrc.z = 0.0f;
-    fogState = 255;
-
-    UpdateCamera();
-
-    drawCam.pos = this->prevCam.pos.Lerp(this->cam.pos, g_RenderAlpha);
-
-    AnmManager::SetCameraModeStatic(g_AnmManager, 1);
-
-    worldMatrix.Identity();
+    // Layers 0/1 and 2/3 are drawn as pairs. A sprite can switch to the
+    // background camera within a pair, in which case the next layer restores it.
+    if (!(zLevel & 1) || g_AnmManager->currentCameraMode != 1)
+    {
+        UpdateCamera();
+        AnmManager::SetCameraModeStatic(g_AnmManager, 1);
+    }
+    ZunVec3 cameraRight;
+    bool haveCameraRight = false;
+    auto &renderer = *static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice);
 
     ZunVec3 drawPosition = this->prevPos.Lerp(this->pos, g_RenderAlpha);
-    while (instance->id >= 0)
+    if (zLevel == 0 && (g_GameManager.currentStage == STAGE1 || g_GameManager.currentStage == STAGE2))
     {
-        obj = this->objects[instance->id];
-        if (obj->zLevel == zLevel)
+        // Snap the common ground scroll before subtracting it from the 512x256
+        // tiles. Shared corners then agree even across float precision boundaries.
+        drawPosition.x = std::round(drawPosition.x * 64.f) / 64.f;
+        drawPosition.y = std::round(drawPosition.y * 64.f) / 64.f;
+    }
+    for (const auto &entry : layers.Instances(renderInstances, zLevel))
+    {
+        auto *obj = entry.object;
+        const auto *instance = entry.instance;
+        quadPos = entry.origin - drawPosition + entry.halfSize;
+        quadPos = quadPos - drawCam.pos;
+        if (quadPos.LengthSq() > 1690000.0f)
+            continue;
+        const float depth = quadPos.Dot(&drawCam.lookAtDir);
+        if (depth > entry.radius || depth < 60.0f)
+            continue;
+
+        obj->flags |= 2;
+        auto *curQuad = &obj->firstQuad;
+        while (curQuad->type >= 0)
         {
-            curQuad = &obj->firstQuad;
-
-            quadPos.x = obj->pos.x + instance->pos.x - drawPosition.x + obj->size.x / 2.0f;
-            quadPos.y = obj->pos.y + instance->pos.y - drawPosition.y + obj->size.y / 2.0f;
-            quadPos.z = obj->pos.z + instance->pos.z - drawPosition.z + obj->size.z / 2.0f;
-
-            quadPos = quadPos - drawCam.pos;
-
-            if (quadPos.LengthSq() > 1690000.0f)
+            curQuadVm = &this->quadVms[curQuad->vmIndex];
+            switch (curQuad->type)
             {
-                // empty branch
-            }
-            else
-            {
-                dotProd = quadPos.Dot(&this->drawCam.lookAtDir);
-                radius = obj->size.Length() / 2.0f + 880.0f;
+            case 0:
+                curQuadVm->pos.x = curQuadVm->offset.x + curQuad->pos.x +
+                                   instance->pos.x - drawPosition.x;
+                curQuadVm->pos.y = curQuadVm->offset.y + curQuad->pos.y +
+                                   instance->pos.y - drawPosition.y;
+                curQuadVm->pos.z = curQuadVm->offset.z + curQuad->pos.z +
+                                   instance->pos.z - drawPosition.z;
 
-                if (dotProd > radius || dotProd < 60.0f)
+                if (curQuad->size.x != 0.0f)
                 {
-                    // empty branch
+                    curQuadVm->scale.x = curQuad->size.x / curQuadVm->sprite->widthPx;
+                    curQuadVm->prevScale.x = curQuadVm->scale.x;
+                }
+                if (curQuad->size.y != 0.0f)
+                {
+                    // Overlap consecutive village ground tiles by one world unit.
+                    const bool villageGround = zLevel == 0 && g_GameManager.currentStage == STAGE2;
+                    const float height = curQuad->size.y + (villageGround ? 1.f : 0.f);
+                    curQuadVm->scale.y = height / curQuadVm->sprite->heightPx;
+                    curQuadVm->prevScale.y = curQuadVm->scale.y;
+                }
+
+                if (curQuadVm->autoRotate == 2)
+                {
+                    renderer.FlushStageQuads();
+                    // Projecting the origin through a translation times VP
+                    // is equivalent to projecting the translated point through VP.
+                    auto &vp = g_Supervisor.viewProjectionMatrix;
+                    auto &viewport = g_Supervisor.viewport;
+                    if (!haveCameraRight)
+                    {
+                        const auto &row = g_Supervisor.viewMatrix.m[0];
+                        cameraRight = ZunVec3(row[0], row[1], row[2]);
+                        cameraRight.Normalize(&cameraRight);
+                        haveCameraRight = true;
+                    }
+                    var_98 = curQuad->size.x != 0.0f ? curQuad->size.x : curQuadVm->sprite->widthPx;
+                    curQuadVm->scale.x = TouhouCtr::ProjectBillboard(
+                        quadPos, curQuadVm->pos, cameraRight, var_98, curQuadVm->scale.x, viewport, vp);
+                    curQuadVm->scale.y = curQuadVm->scale.x;
+                    curQuadVm->prevScale = curQuadVm->scale;
+
+                    diffPos = curQuadVm->pos - drawCam.pos;
+
+                    var_98 = diffPos.Length();
+                    origColor = curQuadVm->color;
+
+                    if (this->skyFog.nearPlane < var_98)
+                    {
+                        var_98 = (this->skyFog.nearPlane - var_98) /
+                                 (this->skyFog.nearPlane - this->skyFog.farPlane);
+                        if (var_98 >= 1.0f)
+                        {
+                            goto skip_draw;
+                        }
+
+                        curQuadVm->color.bytes.b = curQuadVm->color.bytes.b -
+                                                   (u8)((curQuadVm->color.bytes.b -
+                                                         this->skyFog.color.bytes.b) *
+                                                        var_98);
+                        curQuadVm->color.bytes.g = curQuadVm->color.bytes.g -
+                                                   (u8)((curQuadVm->color.bytes.g -
+                                                         this->skyFog.color.bytes.g) *
+                                                        var_98);
+                        curQuadVm->color.bytes.r = curQuadVm->color.bytes.r -
+                                                   (u8)((curQuadVm->color.bytes.r -
+                                                         this->skyFog.color.bytes.r) *
+                                                        var_98);
+                        curQuadVm->color.bytes.a =
+                            (u8)(curQuadVm->color.bytes.a * (1.0f - var_98));
+                    }
+
+                    curQuadVm->pos = quadPos;
+
+                    if (curQuadVm->pos.z < 0.0f || curQuadVm->pos.z > 1.0f)
+                    {
+                        // empty branch
+                    }
+                    else
+                    {
+                        if (fogState != 0)
+                        {
+                            if (!g_Supervisor.cfg.disableFog)
+                            {
+                                g_Supervisor.DisableFog();
+                            }
+                            fogState = 0;
+                        }
+                        curQuadVm->prevColor = curQuadVm->color;
+                        g_AnmManager->DrawNoRotation(curQuadVm, false);
+                    }
+                    curQuadVm->color = origColor;
+                    curQuadVm->prevColor = origColor;
                 }
                 else
                 {
-                    obj->flags |= 2;
-
-                    while (curQuad->type >= 0)
+                    if (!g_Supervisor.cfg.disableFog && fogState != 1)
                     {
-                        curQuadVm = &this->quadVms[curQuad->vmIndex];
-                        switch (curQuad->type)
+                        if (!g_Supervisor.cfg.disableFog)
                         {
-                        case 0:
-                            curQuadVm->pos.x = curQuadVm->offset.x + curQuad->pos.x +
-                                               instance->pos.x - drawPosition.x;
-                            curQuadVm->pos.y = curQuadVm->offset.y + curQuad->pos.y +
-                                               instance->pos.y - drawPosition.y;
-                            curQuadVm->pos.z = curQuadVm->offset.z + curQuad->pos.z +
-                                               instance->pos.z - drawPosition.z;
-
-                            if (curQuad->size.x != 0.0f)
-                            {
-                                curQuadVm->scale.x = curQuad->size.x / curQuadVm->sprite->widthPx;
-                                curQuadVm->prevScale.x = curQuadVm->scale.x;
-                            }
-                            if (curQuad->size.y != 0.0f)
-                            {
-                                curQuadVm->scale.y = curQuad->size.y / curQuadVm->sprite->heightPx;
-                                curQuadVm->prevScale.y = curQuadVm->scale.y;
-                            }
-
-                            if (curQuadVm->autoRotate == 2)
-                            {
-                                worldMatrix.m[3][0] = curQuadVm->pos.x;
-                                worldMatrix.m[3][1] = curQuadVm->pos.y;
-                                worldMatrix.m[3][2] = curQuadVm->pos.z;
-
-                                ZunMatrix wvp = worldMatrix * g_Supervisor.viewProjectionMatrix;
-                                quadPos.Project(&projectSrc, &g_Supervisor.viewport, &wvp);
-
-                                viewDir.x = g_Supervisor.viewMatrix.m[0][0];
-                                viewDir.y = g_Supervisor.viewMatrix.m[0][1];
-                                viewDir.z = g_Supervisor.viewMatrix.m[0][2];
-                                viewDir.Normalize(&viewDir);
-
-                                if (curQuad->size.x != 0.0f)
-                                {
-                                    var_98 = curQuad->size.x;
-                                }
-                                else
-                                {
-                                    var_98 = curQuadVm->sprite->widthPx;
-                                }
-
-                                worldMatrix.m[3][0] += viewDir.x * var_98 * curQuadVm->scale.x;
-                                worldMatrix.m[3][1] += viewDir.y * var_98 * curQuadVm->scale.x;
-                                worldMatrix.m[3][2] += viewDir.z * var_98 * curQuadVm->scale.x;
-
-                                wvp = worldMatrix * g_Supervisor.viewProjectionMatrix;
-                                viewDir.Project(&projectSrc, &g_Supervisor.viewport, &wvp);
-
-                                diffPos = viewDir - quadPos;
-
-                                curQuadVm->scale.x = diffPos.Length() / var_98;
-                                curQuadVm->scale.y = curQuadVm->scale.x;
-                                curQuadVm->prevScale = curQuadVm->scale;
-
-                                diffPos = curQuadVm->pos - drawCam.pos;
-
-                                var_98 = diffPos.Length();
-                                origColor = curQuadVm->color;
-
-                                if (this->skyFog.nearPlane < var_98)
-                                {
-                                    var_98 = (this->skyFog.nearPlane - var_98) /
-                                             (this->skyFog.nearPlane - this->skyFog.farPlane);
-                                    if (var_98 >= 1.0f)
-                                    {
-                                        goto skip_draw;
-                                    }
-
-                                    curQuadVm->color.bytes.b = curQuadVm->color.bytes.b -
-                                                               (u8)((curQuadVm->color.bytes.b -
-                                                                     this->skyFog.color.bytes.b) *
-                                                                    var_98);
-                                    curQuadVm->color.bytes.g = curQuadVm->color.bytes.g -
-                                                               (u8)((curQuadVm->color.bytes.g -
-                                                                     this->skyFog.color.bytes.g) *
-                                                                    var_98);
-                                    curQuadVm->color.bytes.r = curQuadVm->color.bytes.r -
-                                                               (u8)((curQuadVm->color.bytes.r -
-                                                                     this->skyFog.color.bytes.r) *
-                                                                    var_98);
-                                    curQuadVm->color.bytes.a =
-                                        (u8)(curQuadVm->color.bytes.a * (1.0f - var_98));
-                                }
-
-                                curQuadVm->pos = quadPos;
-
-                                if (curQuadVm->pos.z < 0.0f || curQuadVm->pos.z > 1.0f)
-                                {
-                                    // empty branch
-                                }
-                                else
-                                {
-                                    if (fogState != 0)
-                                    {
-                                        if (!g_Supervisor.cfg.disableFog)
-                                        {
-                                            g_Supervisor.DisableFog();
-                                        }
-                                        fogState = 0;
-                                    }
-                                    curQuadVm->prevColor = curQuadVm->color;
-                                    g_AnmManager->DrawFacingCamera(curQuadVm);
-                                }
-                                curQuadVm->color = origColor;
-                                curQuadVm->prevColor = origColor;
-                            }
-                            else
-                            {
-                                if (!g_Supervisor.cfg.disableFog && fogState != 1)
-                                {
-                                    if (!g_Supervisor.cfg.disableFog)
-                                    {
-                                        g_Supervisor.EnableFog();
-                                    }
-                                    fogState = 1;
-                                }
-                                g_AnmManager->Draw3(curQuadVm);
-                            }
-                            break;
+                            g_Supervisor.EnableFog();
                         }
-                    skip_draw:
-                        curQuad = (StdRawQuadBasic *)((u8 *)curQuad + curQuad->byteSize);
+                        fogState = 1;
                     }
+                    if (!renderer.RepeatStageQuad(curQuadVm, g_AnmManager->offset))
+                        g_AnmManager->Draw3(curQuadVm);
+                    haveCameraRight = false;
                 }
+                break;
             }
+        skip_draw:
+            curQuad = (StdRawQuadBasic *)((u8 *)curQuad + curQuad->byteSize);
         }
-        instance++;
     }
+    renderer.FlushStageQuads();
     return 0;
 }
 

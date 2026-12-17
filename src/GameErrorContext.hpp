@@ -4,6 +4,7 @@
 #include <cstddef>
 
 #include "FileSystem.hpp"
+#include <touhou_ctr/Log.hpp>
 
 struct GameErrorContext
 {
@@ -30,8 +31,8 @@ struct GameErrorContext
             if (this->m_ShowMessageBox)
             {
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "log", this->m_Buffer, NULL);
+                TouhouCtr::Log::Error("%s", m_Buffer);
             }
-            FileSystem::WriteDataToFile("log.txt", this->m_Buffer, strlen(this->m_Buffer));
         }
     }
 };

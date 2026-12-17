@@ -89,7 +89,7 @@ bool Initialize()
         const float angle = -Tau * i / Segments - Tau * .25f;
         unit[i] = {std::cos(angle), std::sin(angle)};
     }
-    return artwork.Load(TH07_ASSET_ROOT "boss-lifebar.bin", 32, 32);
+    return artwork.Load(TH07_ASSET_ROOT "boss-lifebar.bin");
 }
 
 void Shutdown()
@@ -155,6 +155,34 @@ void UpdateBar()
         sharedHealth = false;
 }
 
+static bool VisibleSister(const Enemy *sister)
+{
+    return sister && sister->active && !sister->invisibleOnBomb && !(sister->trailFlags & 16) &&
+           sister->primaryVm.visible && sister->primaryVm.color.bytes.a;
+}
+
+unsigned VisiblePrismriverSisters()
+{
+    // Slot zero controls the fight. Slots four through six are instruments.
+    // Inactive performers can still animate at x=-128, x=512 or y=-48.
+    unsigned mask = 0;
+    for (int slot = 1; slot <= 3; ++slot)
+    {
+        const auto *sister = g_EnemyManager.bosses[slot];
+        if (!VisibleSister(sister))
+            continue;
+        const auto &vm = sister->primaryVm;
+        if (!vm.active || !vm.sprite || (vm.useColor2 && !vm.color2.bytes.a))
+            continue;
+        const auto center = sister->pos + vm.offset;
+        const float width = std::abs(vm.scale.x * vm.sprite->widthPx);
+        const float height = std::abs(vm.scale.y * vm.sprite->heightPx);
+        if (width && height && g_GameManager.IsInBounds(center.x, center.y, width, height))
+            mask |= 1u << (slot - 1);
+    }
+    return mask;
+}
+
 void DrawBossBar(Renderer &renderer)
 {
     if (!settings.modern || !opacity || g_Supervisor.curState != SUPERVISOR_STATE_GAMEMANAGER ||
@@ -170,11 +198,9 @@ void DrawBossBar(Renderer &renderer)
         for (int slot = 1; slot <= 3; ++slot)
         {
             const Enemy *sister = g_EnemyManager.bosses[slot];
-            if (!sister || !sister->active || sister->invisibleOnBomb || (sister->trailFlags & 16))
+            if (!VisibleSister(sister))
                 continue;
             const auto &vm = sister->primaryVm;
-            if (!vm.visible || !vm.color.bytes.a)
-                continue;
             const auto previous = vm.prevUseColor2 ? vm.prevColor2 : vm.prevColor;
             const auto current = vm.useColor2 ? vm.color2 : vm.color;
             const auto alpha = ZunColor::Lerp(previous, current, g_RenderAlpha).bytes.a;
@@ -211,12 +237,11 @@ namespace Ctr
 void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned count,
                          const Ring *rings, unsigned ringCount)
 {
-    const unsigned total = count * ringCount;
-    if (cursor + total > Capacity)
-    {
+    if (!frames.IsOpen() || !gameplayUi)
         return;
-    }
-    if (!open || !gameplayUi)
+    const unsigned total = count * ringCount;
+    Vertex *const first = pipeline.Reserve(total);
+    if (!first)
         return;
     g_AnmManager->Flush();
     // Use the full PC projection but clip the ring to the playfield.
@@ -236,7 +261,7 @@ void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned coun
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                    GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
-    Vertex *out = arena + cursor;
+    Vertex *out = first;
     for (unsigned ring = 0; ring < ringCount; ++ring)
     {
         const auto center = rings[ring].center;
@@ -250,11 +275,12 @@ void Renderer::DrawRings(C3D_Tex &texture, const Vertex *vertices, unsigned coun
             *out++ = vertex;
         }
     }
-    pipeline.quads.Draw(cursor, total / 4);
-    cursor += total;
+    FlushClear();
+    pipeline.quads.Draw(unsigned(first - pipeline.Arena()), total / 4);
     // The ring sets citro3d state directly.
     pipeline.state.Invalidate();
     dirty = uvDirty = true;
     textureValid = false;
+    AfterDraw();
 }
 }

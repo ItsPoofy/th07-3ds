@@ -34,6 +34,10 @@ struct StageReplayData
     u8 powerItemCountForScore;
     u8 spellCardsCaptured;
     i32 unused_28;
+    bool HasPortSettings() const
+    {
+        return (unused_28 & 0xff00ffffu) == ('R' | (1 << 8));
+    }
     static constexpr i32 AlwaysCollect = 0x37434f50; // POC7
     ReplayDataInput replayInputs[115189];
 };
@@ -101,6 +105,8 @@ struct ReplayManager
 {
     bool stopped = false;
     bool recordingOverflow = false;
+    bool suppressDialogueShot = false;
+    bool checkReplayEvents = false;
     static bool PreparePlayback();
 
     static ZunResult RegisterChain(ZunBool isDemo, const char *replayFilename);

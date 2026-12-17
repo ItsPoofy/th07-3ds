@@ -1,5 +1,7 @@
 #pragma once
 
+#include <touhou_ctr/Perspective.hpp>
+
 #include <cmath>
 #include <cstring>
 
@@ -349,19 +351,7 @@ struct ZunMatrix
 
     void PerspectiveFovLH(f32 fovy, f32 aspect, f32 zn, f32 zf)
     {
-        Identity();
-
-        f32 yScale = 1.0f / tanf(fovy * 0.5f);
-        f32 xScale = yScale / aspect;
-
-        m[0][0] = xScale;
-        m[1][1] = yScale;
-
-        m[2][2] = zf / (zf - zn);
-        m[2][3] = 1.0f;
-
-        m[3][2] = -zn * zf / (zf - zn);
-        m[3][3] = 0.0f;
+        TouhouCtr::Perspective<TouhouCtr::ClipDepth::ZeroToOne>(m, fovy, aspect, zn, zf);
     }
 
     void RotationQuaternion(ZunQuaternion *pQ)

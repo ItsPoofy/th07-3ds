@@ -1,3 +1,4 @@
+#include "Renderer.hpp"
 #include "MusicScreen.hpp"
 #include "Display.hpp"
 #include "AnmIdx.hpp"
@@ -9,7 +10,7 @@
 #include "SoundPlayer.hpp"
 #include "Supervisor.hpp"
 #include <algorithm>
-#include <citro2d.h>
+#include <touhou_ctr/ScreenTypes.hpp>
 #include <cstdio>
 #include <memory>
 
@@ -24,7 +25,8 @@ struct Track
 };
 static_assert(sizeof(Track) == 36);
 Track tracks[Count];
-C3D_Tex atlas{}, heading{};
+constexpr int SheetHeight = 512;
+C3D_Tex sheets[2]{}, heading{};
 float opacity = 1;
 u32 Fade(u32 color)
 {
@@ -79,11 +81,19 @@ constexpr u32 Normal = 0xe0c0c0c0, Active = 0xffffffff;
 void Tile(int u, int v, int width, int height, float x, float y, u32 color, float sx = 1,
           float sy = 1)
 {
-    Tex3DS_SubTexture sub{u16(width),     u16(height),          u / 1024.f,
-                          1 - v / 1024.f, (u + width) / 1024.f, 1 - (v + height) / 1024.f};
-    C2D_ImageTint tint;
-    C2D_PlainImageTint(&tint, Fade(color), 1);
-    C2D_DrawImageAt({&atlas, &sub}, x, y, 0, &tint, sx, sy);
+    const TouhouCtr::Tint tint = {Fade(color)};
+    // A 14-pixel row can straddle the boundary between the two tiled sheets.
+    while (height > 0)
+    {
+        const int top = v % SheetHeight;
+        const int rows = std::min(height, SheetHeight - top);
+        Tex3DS_SubTexture sub{u16(width), u16(rows), u / 1024.f, 1.f - float(top) / SheetHeight,
+                              (u + width) / 1024.f, 1.f - float(top + rows) / SheetHeight};
+        Ctr::ScreenBatch::Blit({&sheets[v / SheetHeight], &sub}, x, y, tint, sx, sy);
+        v += rows;
+        y += rows * sy;
+        height -= rows;
+    }
 }
 void Row(int row, int width, int x, int y, u32 color)
 {
@@ -112,7 +122,7 @@ void Ctr::MusicScreen::Touch(int x, int y)
 void Ctr::MusicScreen::DrawTop(float alpha)
 {
     opacity = alpha;
-    if (!atlas.data)
+    if (!sheets[0].data)
     {
         return;
     }
@@ -134,7 +144,7 @@ void Ctr::MusicScreen::DrawTop(float alpha)
 void Ctr::MusicScreen::DrawBottom(float alpha)
 {
     opacity = alpha;
-    if (!atlas.data)
+    if (!sheets[0].data)
     {
         return;
     }
@@ -142,8 +152,8 @@ void Ctr::MusicScreen::DrawBottom(float alpha)
                              131, 142, 152, 163, 174, 185, 196, 207, 218, 229, 240};
     for (unsigned i = 0; i + 1 < std::size(stops); ++i)
     {
-        C2D_DrawRectSolid(0, stops[i], 0, 320, stops[i + 1] - stops[i],
-                          C2D_Color32(27 - i, 0, 0, int(alpha * 255)));
+        Ctr::ScreenBatch::Solid(0, stops[i], 0, 320, stops[i + 1] - stops[i],
+                          TouhouCtr::Rgba(27 - i, 0, 0, int(alpha * 255)));
     }
     const auto &track = tracks[selected];
     for (int i = 0; i < PageSize && page * PageSize + i < track.rows; ++i)
@@ -167,7 +177,7 @@ void Ctr::MusicScreen::DrawBottom(float alpha)
     for (int i = 0; i < 3; ++i)
     {
         const int label = i == 1 && (!playing || g_SoundPlayer.MusicPaused()) ? 3 : i;
-        const u32 color = highlight && pressed == i ? C2D_Color32(255, 96, 96, 255)
+        const u32 color = highlight && pressed == i ? TouhouCtr::Rgba(255, 96, 96, 255)
                           : i == 1                  ? Active
                                                     : Normal;
         Tile(label * 80, 0, 80, 14, 20 + 100 * i, 206, color);
@@ -180,6 +190,8 @@ void Ctr::MusicScreen::DrawBottom(float alpha)
 
 bool Ctr::MusicScreen::Prepare()
 {
+    if (sheets[0].data && heading.data)
+        return true;
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_LOCALIZED("music-room.bin"), "rb"),
                                                   fclose);
     if (!file || fread(tracks, sizeof(tracks), 1, file.get()) != 1)
@@ -193,18 +205,17 @@ bool Ctr::MusicScreen::Prepare()
             return false;
         }
     }
-    if (!C3D_TexInit(&atlas, 1024, 1024, GPU_RGBA4))
+    for (auto &sheet : sheets)
     {
-        return false;
+        if (!C3D_TexInit(&sheet, 1024, SheetHeight, GPU_RGBA4) ||
+            fread(sheet.data, sheet.size, 1, file.get()) != 1)
+        {
+            Release();
+            return false;
+        }
+        C3D_TexFlush(&sheet);
+        C3D_TexSetFilter(&sheet, GPU_NEAREST, GPU_NEAREST);
     }
-    if (fread(atlas.data, 1024 * 1024 * 2, 1, file.get()) != 1)
-    {
-        C3D_TexDelete(&atlas);
-        atlas = {};
-        return false;
-    }
-    C3D_TexFlush(&atlas);
-    C3D_TexSetFilter(&atlas, GPU_NEAREST, GPU_NEAREST);
     // The first music00 sprite uses the first 64 rows of a tiled 256-wide sheet.
     std::unique_ptr<u8, decltype(&free)> data(FileSystem::OpenFile("data/music00.anm", 0), free);
     u32 header = 0;
@@ -221,6 +232,7 @@ bool Ctr::MusicScreen::Prepare()
     }
     memcpy(heading.data, data.get() + header + 16, bytes);
     C3D_TexFlush(&heading);
+    C3D_TexSetFilter(&heading, GPU_LINEAR, GPU_LINEAR);
     return true;
 }
 void Ctr::MusicScreen::Release()
@@ -229,20 +241,20 @@ void Ctr::MusicScreen::Release()
     {
         C3D_TexDelete(&heading);
     }
-    if (atlas.data)
+    for (auto &sheet : sheets)
     {
-        C3D_TexDelete(&atlas);
+        if (sheet.data)
+            C3D_TexDelete(&sheet);
+        sheet = {};
     }
     heading = {};
-    atlas = {};
 }
 void Ctr::MusicScreen::DrawHeader(int frame, float alpha)
 {
     const float remaining = 1.f - std::min(frame, 30) / 30.f;
     Tex3DS_SubTexture sub{256, 64, 0, 1, 1, 0};
-    C2D_ImageTint tint;
-    C2D_AlphaImageTint(&tint, alpha);
-    C2D_DrawImageAt({&heading, &sub}, 12, 12 - 44 * remaining * remaining, 0, &tint, .5f, .5f);
+    const TouhouCtr::Tint tint = TouhouCtr::Tint::Opacity(alpha);
+    Ctr::ScreenBatch::Blit({&heading, &sub}, 12, 12 - 44 * remaining * remaining, tint, .5f, .5f);
 }
 void Ctr::MusicScreen::Open()
 {

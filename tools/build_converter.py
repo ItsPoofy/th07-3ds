@@ -23,6 +23,7 @@ bundled = resources / "bundled-assets"
 bundled.mkdir(parents=True, exist_ok=True)
 title_surfaces.build(private)
 menu_art.build(private / "romfs", {"pop": private / "DFPPOP1-SB.ttf", "gothic": private / "romfs/dialogue.ttc"})
+menu_art.build_diagnostics(private / "romfs", {"pop": private / "DFPPOP1-SB.ttf"})
 english_art.build(private)
 english_art.prepare_resources(private, resources)
 bundle_art(private / "romfs", bundled)

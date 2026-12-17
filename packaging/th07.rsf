@@ -31,6 +31,7 @@ AccessControlInfo:
     - dsp::DSP
     - cfg:u
     - ptm:u
+    - ac:u
     - soc:U
     - ps:ps
     - am:net

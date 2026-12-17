@@ -4,7 +4,7 @@ from PIL import Image
 from pathlib import Path
 import shutil
 from fontTools.ttLib import TTCollection
-from menu_art import build
+from menu_art import build, build_diagnostics
 import selection_art
 import records_art
 import english_art
@@ -43,6 +43,7 @@ def main():
             raise ValueError(f"Expected an 800x480 {name} backdrop")
         image.save(root / f"{name}-wide.bmp")
     build(root, fonts)
+    build_diagnostics(root, fonts)
     selection_art.build(args.private)
     records_art.build(args.private)
     english_art.build(args.private)

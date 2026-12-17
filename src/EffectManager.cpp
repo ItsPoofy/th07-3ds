@@ -473,131 +473,42 @@ i32 EffectManager::UpdateNoOp(Effect *effect)
 
 Effect *EffectManager::SpawnEffect(i32 effectId, ZunVec3 *pos, i32 numParticles, u32 color)
 {
-    i32 i;
-    Effect *effect;
-
-    effect = &this->effects[this->nextIndex];
-    for (i = 0; i < MAX_NORMAL_EFFECTS; i++)
-    {
-        this->nextIndex++;
-        if (this->nextIndex >= MAX_NORMAL_EFFECTS)
-        {
-            this->nextIndex = 0;
-        }
-        if (effect->inUseFlag)
-        {
-            if (this->nextIndex == 0)
-            {
-                effect = this->effects;
-            }
-            else
-            {
-                effect++;
-            }
-            continue;
-        }
-
-        effect->drawType = 0;
-        effect->inUseFlag = 1;
-        liveSlots.Include(effect - effects);
-        effect->effectId = (u8)effectId;
-        effect->pos = *pos;
-        g_AnmManager->SetAnmIdxAndExecuteScript(&effect->vm, g_EffectMapping[effectId].anmId);
-        effect->vm.zWriteDisable = 1;
-        effect->vm.color.color = color;
-        effect->callback = g_EffectMapping[effectId].updateCallback;
-        effect->timer = 0;
-        effect->isFadingOut = 0;
-        effect->fadeOutTime = 0;
-        effect->custom = ZunVec3(0.0f, 0.0f, 0.0f);
-        if (g_EffectMapping[effectId].initCallback &&
-            g_EffectMapping[effectId].initCallback(effect))
-        {
-            effect->inUseFlag = 0;
-        }
-        effect->prevPos = effect->pos;
-        effect->vm.UpdatePrev();
-        numParticles--;
-        if (numParticles == 0)
-        {
-            break;
-        }
-        if (this->nextIndex == 0)
-        {
-            effect = this->effects;
-        }
-        else
-        {
-            effect++;
-        }
-    }
-
-    return i >= MAX_NORMAL_EFFECTS ? &this->effects[MAX_EFFECTS] : effect;
+    return SpawnParticles(effectId, pos, nullptr, numParticles, color);
 }
 
 Effect *EffectManager::SpawnMovingParticles(i32 effectId, ZunVec3 *pos, ZunVec3 *velocity,
                                             i32 numParticles, u32 color)
 {
-    i32 i;
-    Effect *effect;
+    return SpawnParticles(effectId, pos, velocity, numParticles, color);
+}
 
-    effect = &this->effects[this->nextIndex];
-
-    for (i = 0; i < MAX_NORMAL_EFFECTS; i++)
-    {
-        this->nextIndex++;
-        if (this->nextIndex >= MAX_NORMAL_EFFECTS)
-        {
-            this->nextIndex = 0;
-        }
-        if (effect->inUseFlag)
-        {
-            if (this->nextIndex == 0)
-            {
-                effect = this->effects;
-            }
-            else
-            {
-                effect++;
-            }
-            continue;
-        }
-
+Effect *EffectManager::SpawnParticles(i32 effectId, ZunVec3 *pos, const ZunVec3 *velocity,
+                                      i32 count, u32 color)
+{
+    const unsigned result = liveSlots.SpawnBurst<MAX_NORMAL_EFFECTS>(nextIndex, count, [&](unsigned index) {
+        Effect *effect = &effects[index];
         effect->drawType = 0;
         effect->inUseFlag = 1;
-        liveSlots.Include(effect - effects);
-        effect->effectId = effectId;
+        effect->effectId = (u8)effectId;
         effect->pos = *pos;
         g_AnmManager->SetAnmIdxAndExecuteScript(&effect->vm, g_EffectMapping[effectId].anmId);
+        if (!velocity)
+            effect->vm.zWriteDisable = 1;
         effect->vm.color.color = color;
         effect->callback = g_EffectMapping[effectId].updateCallback;
         effect->timer = 0;
         effect->isFadingOut = 0;
         effect->fadeOutTime = 0;
-        effect->custom = *velocity;
+        effect->custom = velocity ? *velocity : ZunVec3(0.0f, 0.0f, 0.0f);
         if (g_EffectMapping[effectId].initCallback &&
             g_EffectMapping[effectId].initCallback(effect))
         {
-            effect->inUseFlag = 0;
+            ReleaseEffect(effect);
         }
         effect->prevPos = effect->pos;
         effect->vm.UpdatePrev();
-        numParticles--;
-        if (numParticles == 0)
-        {
-            break;
-        }
-        if (this->nextIndex == 0)
-        {
-            effect = this->effects;
-        }
-        else
-        {
-            effect++;
-        }
-    }
-
-    return i >= MAX_NORMAL_EFFECTS ? &this->effects[MAX_EFFECTS] : effect;
+    });
+    return &effects[result];
 }
 
 Effect *EffectManager::SpawnSpecialEffect(i32 effectId, ZunVec3 *pos, i32 effectIdx, i32 param_4,
@@ -625,7 +536,7 @@ Effect *EffectManager::SpawnSpecialEffect(i32 effectId, ZunVec3 *pos, i32 effect
     {
         if (g_EffectMapping[effectId].initCallback(effect))
         {
-            effect->inUseFlag = 0;
+            ReleaseEffect(effect);
         }
     }
     effect->prevPos = effect->pos;
@@ -666,15 +577,13 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
         arg->activeEffects++;
         if (effect->callback && effect->callback(effect) != 1)
         {
-            effect->inUseFlag = 0;
-            arg->liveSlots.Exclude(i);
+            arg->ReleaseEffect(effect);
             continue;
         }
 
-        if (g_AnmManager->ExecuteScript(&effect->vm))
+        if (g_AnmManager->TickParticle(&effect->vm))
         {
-            effect->inUseFlag = 0;
-            arg->liveSlots.Exclude(i);
+            arg->ReleaseEffect(effect);
             continue;
         }
 
@@ -745,20 +654,21 @@ u32 EffectManager::OnDraw(EffectManager *arg)
             return texA < texB;
         });
 
-        for (i32 i = 0; i < count; i++)
+        ParticleStream stream;
+        for (i32 i = 0; i < count; ++i)
         {
-            active[i]->vm.pos = active[i]->prevPos.Lerp(active[i]->pos, g_RenderAlpha);
+            auto &vm = active[i]->vm;
+            vm.pos = active[i]->prevPos.Lerp(active[i]->pos, g_RenderAlpha);
             if (isBillboard)
             {
-                g_AnmManager->DrawBillboard(&active[i]->vm);
+                g_AnmManager->DrawBillboard(&vm);
+                continue;
             }
-            else
-            {
-                active[i]->vm.pos.x += g_GameManager.arcadeRegionTopLeftPos.x;
-                active[i]->vm.pos.y += g_GameManager.arcadeRegionTopLeftPos.y;
-                g_AnmManager->Draw(&active[i]->vm);
-            }
+            vm.pos.x += g_GameManager.arcadeRegionTopLeftPos.x;
+            vm.pos.y += g_GameManager.arcadeRegionTopLeftPos.y;
+            stream.Append(&vm);
         }
+        stream.Flush();
     };
 
     sortAndDraw(&arg->layer0, false);

@@ -1,5 +1,5 @@
 #pragma once
-#include <citro2d.h>
+#include <touhou_ctr/ScreenTypes.hpp>
 
 struct MainMenu;
 struct ScoreDat;
@@ -8,8 +8,8 @@ namespace Ctr
 class Renderer;
 namespace Selection
 {
-bool LoadArt();
-bool Load(ScoreDat *scores);
+bool ArtLoaded();
+void LoadScores(ScoreDat *scores);
 void Close();
 bool Capture(MainMenu &menu);
 bool Input(MainMenu &menu);

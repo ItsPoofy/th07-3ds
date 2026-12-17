@@ -1,9 +1,11 @@
+#include "Renderer.hpp"
+#include <touhou_ctr/Log.hpp>
 #include "PracticeArt.hpp"
 #include "AssetRoot.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <memory>
-#include <string_view>
 #include <unordered_map>
 
 namespace Ctr::PracticeArt
@@ -11,13 +13,10 @@ namespace Ctr::PracticeArt
 namespace
 {
 C3D_Tex texture{};
-// Non-owning view of the same pixels with the original title sprite's filtering.
-C3D_Tex promptTexture{};
 std::unordered_map<std::string, Tex3DS_SubTexture> tiles;
 } // namespace
 void Close()
 {
-    promptTexture = {};
     if (texture.data)
     {
         C3D_TexDelete(&texture);
@@ -32,6 +31,7 @@ bool Load()
     unsigned count;
     if (!file || !fread(&count, 4, 1, file.get()) || count > 256)
     {
+        TouhouCtr::Log::Error("Invalid or missing practice.bin");
         return false;
     }
     while (count--)
@@ -44,6 +44,7 @@ bool Load()
         if (!fread(&box, sizeof(box), 1, file.get()) || box.name[39] || box.x + box.w > 1024 ||
             box.y + box.h > 512)
         {
+            TouhouCtr::Log::Error("Invalid practice.bin tile");
             return false;
         }
         tiles.emplace(box.name,
@@ -52,16 +53,17 @@ bool Load()
     }
     if (!C3D_TexInit(&texture, 1024, 512, GPU_RGBA4))
     {
+        TouhouCtr::Log::Error("Practice texture allocation failed");
         return false;
     }
     if (!fread(texture.data, texture.size, 1, file.get()))
     {
         Close();
+        TouhouCtr::Log::Error("Short practice.bin pixels");
         return false;
     }
     C3D_TexFlush(&texture);
-    promptTexture = texture;
-    C3D_TexSetFilter(&promptTexture, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetFilter(&texture, GPU_LINEAR, GPU_LINEAR);
     return true;
 }
 void Image(const char *key, float x, float top, float alpha, float scale)
@@ -71,10 +73,14 @@ void Image(const char *key, float x, float top, float alpha, float scale)
         return;
     }
     const auto &tile = tiles.at(key);
-    C2D_ImageTint tint;
-    C2D_AlphaImageTint(&tint, alpha);
-    auto *source = std::string_view(key) == "prompt" ? &promptTexture : &texture;
-    C2D_DrawImageAt({source, &tile}, x - tile.width * scale * .5f, top, 0, &tint, scale, scale);
+    const TouhouCtr::Tint tint = TouhouCtr::Tint::Opacity(alpha);
+    float left = x - tile.width * scale * .5f;
+    if (scale == 1.f)
+    {
+        left = std::round(left);
+        top = std::round(top);
+    }
+    Ctr::ScreenBatch::Blit({&texture, &tile}, left, top, tint, scale, scale);
 }
 int Width(const std::string &value)
 {
@@ -96,11 +102,11 @@ void Text(const std::string &value, float x, float top, float width, int alignme
     const float natural = numeric ? value.size() * 11.f : it->second.width;
     const float scale = std::min(1.f, width / natural);
     const float left = x - (alignment + 1) * .5f * natural * scale;
-    C2D_ImageTint tint;
-    C2D_PlainImageTint(&tint, color, .75f);
+    const TouhouCtr::Tint tint = {color, 191};
     auto draw = [&](const Tex3DS_SubTexture &tile, float center) {
-        C2D_DrawImageAt({&texture, &tile}, center - tile.width * scale * .5f,
-                        top + 9 - tile.height * .5f, 0, &tint, scale, 1);
+        const float x = center - tile.width * scale * .5f;
+        const float y = std::round(top + 9 - tile.height * .5f);
+        Ctr::ScreenBatch::Blit({&texture, &tile}, scale == 1.f ? std::round(x) : x, y, tint, scale, 1);
     };
     if (!numeric)
     {

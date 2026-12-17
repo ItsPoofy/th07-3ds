@@ -51,6 +51,7 @@ def bundle_art(source, dest):
         (dest / (name + ".tex")).write_bytes(surface(Image.open(source / (name + ".bmp"))))
     bundle_atlases(source, dest)
     bundle_atlases(source / "en", dest / "en")
+    bundle_diagnostics(source, dest)
     image = Image.open(source / "en/phantasm-wide.bmp")
     (dest / "en/phantasm-wide.tex").write_bytes(surface(image))
     loading_art(source, dest)
@@ -74,6 +75,15 @@ def bundle_atlases(source, dest):
         if name == "menu":
             pixels = pixels.byteswap()
         (dest / (name + ".bin")).write_bytes(header + b"".join(map(tiled, pixels)))
+
+
+def bundle_diagnostics(source, dest):
+    # Both languages share the Diagnostics labels.
+    from menu_art import DIAGNOSTICS_WIDTH, DIAGNOSTICS_HEIGHT
+    raw = (source / "diagnostics.bin").read_bytes()
+    size = DIAGNOSTICS_WIDTH * DIAGNOSTICS_HEIGHT * 4
+    pixels = np.frombuffer(raw[-size:], dtype="<u4").reshape(DIAGNOSTICS_HEIGHT, DIAGNOSTICS_WIDTH).byteswap()
+    (dest / "diagnostics.bin").write_bytes(raw[:-size] + tiled(pixels))
 
 
 def loading_art(source, dest):

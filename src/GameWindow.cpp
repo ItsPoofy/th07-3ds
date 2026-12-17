@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 
 #include "AnmManager.hpp"
 #include "Chain.hpp"
@@ -18,7 +19,11 @@
 #include "SoundPlayer.hpp"
 #include "Stage.hpp"
 #include "Supervisor.hpp"
+#include <touhou_ctr/Log.hpp>
+#include <touhou_ctr/Profiler.hpp>
 #include "ctr/Display.hpp"
+#include "ctr/Menu.hpp"
+#include <touhou_ctr/FrameSteps.hpp>
 #include "ctr/Records.hpp"
 #include "ctr/Renderer.hpp"
 ZunGraphics *CreateRenderer();
@@ -28,7 +33,6 @@ GameWindow g_GameWindow;
 i32 g_FrameCount;
 f64 g_LastFrameTime;
 u64 g_LastPerfCounter;
-f32 g_RenderAlpha = 1.0f;
 bool g_SuppressAnmAdvance;
 
 void GameWindow::Present()
@@ -56,19 +60,26 @@ void GameWindow::Present()
     }
 }
 
-static bool FastReplay()
+static bool GameplayActive()
 {
     return g_Supervisor.curState == SUPERVISOR_STATE_GAMEMANAGER &&
-           g_Supervisor.wantedState == g_Supervisor.curState && g_GameManager.replay &&
-           !g_GameManager.demo && g_GameManager.notInMenu && !g_GameManager.isInPauseMenu &&
-           !g_GameManager.isInRetryMenu && !Ctr::FirstSceneFrame() && (hidKeysHeld() & KEY_R);
+           g_Supervisor.wantedState == g_Supervisor.curState && g_GameManager.notInMenu &&
+           !g_GameManager.isInPauseMenu && !g_GameManager.isInRetryMenu && !Ctr::FirstSceneFrame();
+}
+
+static bool FastReplay()
+{
+    return GameplayActive() && g_GameManager.replay && !g_GameManager.demo && (hidKeysHeld() & KEY_R);
 }
 
 RenderResult GameWindow::Render()
 {
+    using TouhouCtr::Profiler::Metric;
+    TouhouCtr::Profiler::Scope frameTiming(Metric::Frame);
     if (!this->isAppActive)
     {
-        SDL_WaitEventTimeout(nullptr, 1000);
+        ResetAccumulator();
+        SDL_Delay(16);
         return RENDER_RESULT_KEEP_RUNNING;
     }
 
@@ -98,29 +109,32 @@ RenderResult GameWindow::Render()
     }
 
     this->accumulator += elapsed;
-    // A synchronized display frame always consumes its input. Keep extra
-    // elapsed time for catch-up when rendering misses a refresh.
-    this->accumulator = std::max(this->accumulator, targetDt);
 
-    i32 chainRes = CHAIN_CALLBACK_RESULT_CONTINUE;
-    bool updated = false;
-
-
-    // Like TH06, run up to four replay ticks per clock step, capped at eight per presentation.
-    unsigned repeats = 0;
-    for (unsigned steps = 0; steps < 8; ++steps)
-    {
-        if (repeats && FastReplay())
-            --repeats;
-        else
+    const bool catchUp = Ctr::settings.catchUp && GameplayActive();
+    const auto consumeTick = [this, targetDt, catchUp](bool first) {
+        // Only the first update may borrow time from the next refresh.
+        if (this->accumulator < (first ? 0.0 : targetDt))
+            return false;
+        this->accumulator -= targetDt;
+        if (!catchUp)
         {
-            if (this->accumulator < targetDt)
-                break;
-            this->accumulator -= targetDt;
-            repeats = FastReplay() ? 3 : 0;
+            while (this->accumulator >= targetDt)
+                this->accumulator -= targetDt;
         }
-        chainRes = g_Chain.RunCalcChain();
-        g_SoundPlayer.ProcessQueues();
+        return true;
+    };
+    bool updated = false;
+    TouhouCtr::FrameSteps steps;
+    std::optional<TouhouCtr::Profiler::Scope> updateTiming(Metric::Update);
+    while (steps.Next(catchUp, FastReplay() ? 4u : 1u, consumeTick))
+    {
+        updated = true;
+        const i32 chainRes = g_Chain.RunCalcChain();
+        TouhouCtr::Profiler::Count(TouhouCtr::Profiler::Counter::UpdateSteps);
+        {
+            TouhouCtr::Profiler::Scope audioTiming(Metric::Audio);
+            g_SoundPlayer.ProcessQueues();
+        }
 
         if (chainRes == 0)
         {
@@ -131,6 +145,13 @@ RenderResult GameWindow::Render()
             return RENDER_RESULT_EXIT_ERROR;
         }
 
+        // Keep the last gameplay frame until the supervisor installs the next stage.
+        if (g_Supervisor.curState == SUPERVISOR_STATE_NEXT_STAGE ||
+            g_Supervisor.curState == SUPERVISOR_STATE_NEXT_STAGE_USELESS)
+        {
+            ResetAccumulator();
+            return RENDER_RESULT_KEEP_RUNNING;
+        }
         // The records panel animates over the retained title scene.
         if (Ctr::Records::WaitingForPanel())
         {
@@ -142,11 +163,22 @@ RenderResult GameWindow::Render()
             ResetAccumulator();
             return RENDER_RESULT_KEEP_RUNNING;
         }
-        updated = true;
+        if (catchUp && !GameplayActive())
+            break;
     }
 
-
+    updateTiming.reset();
+    std::optional<TouhouCtr::Profiler::Scope> drawTiming(Metric::Draw);
     g_Supervisor.gfxDevice->BeginFrame();
+    // The opaque startup flash covers both displays and needs no scene texture.
+    if (Ctr::TitleFlashPending())
+    {
+        Present();
+        if (updated)
+            ++g_FrameCount;
+        ResetAccumulator();
+        return RENDER_RESULT_KEEP_RUNNING;
+    }
     // Records are composed directly on both targets. Keep the previous title
     // scene intact for both directions of the transition.
     if (Ctr::Records::Active() && !Ctr::Records::Returning() &&
@@ -183,8 +215,11 @@ RenderResult GameWindow::Render()
     g_AnmManager->Flush();
     g_Supervisor.gfxDevice->BindTexture({0});
     g_Supervisor.gfxDevice->EndFrame();
-
-    Present();
+    drawTiming.reset();
+    {
+        TouhouCtr::Profiler::Scope presentTiming(Metric::Present);
+        Present();
+    }
 
     if (updated)
     {

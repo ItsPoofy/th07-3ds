@@ -58,29 +58,25 @@ void EnemyEclInstr::ExInsAliceCurveBullets(Enemy *enemy, EclRawInstr *instr)
     (void)enemy;
 
     f32 angle;
-    Bullet *bullet;
-    i32 i;
 
-    bullet = g_BulletManager.bullets;
     ScreenEffect::RegisterChain(SCREEN_EFFECT_SHAKE, 30, 12, 0, 0);
     ScreenEffect::RegisterChain(SCREEN_EFFECT_PULSE, 4, 3, 0x80ffcfcf, 0);
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
         {
-            continue;
+            return;
         }
 
-        if (bullet->sprites.spriteBullet.sprite && bullet->state2 == 0)
+        if (bullet->payload->sprites.spriteBullet.sprite && bullet->state2 == 0)
         {
             if (instr->args[1].i == 1 && bullet->spriteOffset != 8)
             {
-                continue;
+                return;
             }
 
             if (instr->args[1].i == 2 && bullet->spriteOffset != 4)
             {
-                continue;
+                return;
             }
 
             if (bullet->spriteOffset == 2)
@@ -100,7 +96,7 @@ void EnemyEclInstr::ExInsAliceCurveBullets(Enemy *enemy, EclRawInstr *instr)
                 angle = -ZUN_PI / (g_Rng.GetRandomFloatInRange(60.0f) + 180.0f);
             }
             bullet->speed = 0.3f;
-            memset(bullet->commands, 0, sizeof(bullet->commands));
+            memset(bullet->payload->commands, 0, sizeof(bullet->payload->commands));
             if (g_GameManager.difficulty < 3)
             {
                 bullet->AddAngleAccelCommand(0, 0, 60, angle, 1.0f / 60.0f);
@@ -111,15 +107,13 @@ void EnemyEclInstr::ExInsAliceCurveBullets(Enemy *enemy, EclRawInstr *instr)
             }
             bullet->state2 = 1;
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsTurnBulletsIntoOtherBullets(Enemy *enemy, EclRawInstr *instr)
 {
-    Bullet *bullet = g_BulletManager.bullets;
     f32 distance;
     f32 maxDistance;
-    i32 i;
     EnemyBulletShooter bulletProps;
 
     switch (instr->GetSecondArg().i)
@@ -138,14 +132,13 @@ void EnemyEclInstr::ExInsTurnBulletsIntoOtherBullets(Enemy *enemy, EclRawInstr *
     case 3:
         maxDistance = 999.0;
     }
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
         {
-            continue;
+            return;
         }
 
-        if (bullet->sprites.spriteBullet.sprite && bullet->spriteOffset == 2)
+        if (bullet->payload->sprites.spriteBullet.sprite && bullet->spriteOffset == 2)
         {
             distance = sqrtf((enemy->pos.x - bullet->pos.x) * (enemy->pos.x - bullet->pos.x) +
                              (enemy->pos.y - bullet->pos.y) * (enemy->pos.y - bullet->pos.y));
@@ -167,7 +160,7 @@ void EnemyEclInstr::ExInsTurnBulletsIntoOtherBullets(Enemy *enemy, EclRawInstr *
                 g_BulletManager.ReleaseBullet(bullet);
             }
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsNoOp(Enemy *enemy, EclRawInstr *instr)
@@ -180,19 +173,18 @@ void EnemyEclInstr::ExInsDespawnLargeBulletAndSavePos(Enemy *enemy, EclRawInstr 
 {
     (void)instr;
 
-    Bullet *bullet = g_BulletManager.bullets;
-    i32 i;
     EnemyBulletShooter bulletProps;
 
     enemy->currentContext.eclContextArgs.floatVars1[0] = -999.0f;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
+    for (unsigned index = 0; index < MAX_BULLETS; ++index)
     {
+        Bullet *bullet = &g_BulletManager.bullets[index];
         if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
         {
             continue;
         }
 
-        if (bullet->sprites.spriteBullet.sprite->heightPx >= 60.0f)
+        if (bullet->payload->sprites.spriteBullet.sprite->heightPx >= 60.0f)
         {
             enemy->currentContext.eclContextArgs.floatVars1[0] = bullet->pos.x;
             enemy->currentContext.eclContextArgs.floatVars1[1] = bullet->pos.y;
@@ -217,18 +209,15 @@ void EnemyEclInstr::ExInsSplitBulletsOrShootBackwards(Enemy *enemy, EclRawInstr 
 {
     (void)enemy;
 
-    Bullet *bullet = g_BulletManager.bullets;
-    i32 i;
     EnemyBulletShooter bulletProps;
 
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
         {
-            continue;
+            return;
         }
 
-        if (bullet->sprites.spriteBullet.sprite &&
+        if (bullet->payload->sprites.spriteBullet.sprite &&
             ((instr->args[1].i == 0 && bullet->spriteOffset == 6) ||
              (instr->args[1].i == 1 && bullet->spriteOffset == 15) ||
              (instr->args[1].i == 2 && bullet->spriteOffset == 2)))
@@ -302,7 +291,7 @@ void EnemyEclInstr::ExInsSplitBulletsOrShootBackwards(Enemy *enemy, EclRawInstr 
             g_BulletManager.SpawnBulletPattern(&bulletProps);
             g_BulletManager.ReleaseBullet(bullet);
         }
-    }
+    });
 }
 
 ZunBool IsPointInRotatedRect(ZunVec3 *point, ZunVec3 *center, ZunVec3 *size, ZunVec3 *pivot,
@@ -339,19 +328,14 @@ void EnemyEclInstr::ExInsReflectBulletsFromLasers(Enemy *enemy, EclRawInstr *ins
     f32 cosine;
     i32 i;
     Laser *laser;
-    Bullet *bullet;
     ZunVec3 size;
     f32 dot;
     f32 sine;
-    i32 j;
 
-    laser = g_BulletManager.lasers;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(g_BulletManager.lasers); i++, laser++)
+    for (i = g_BulletManager.laserSlots.Next(0); i < ARRAY_SIZE_SIGNED(g_BulletManager.lasers);
+         i = g_BulletManager.laserSlots.Next(i + 1))
     {
-        if (!laser->isInUse)
-        {
-            continue;
-        }
+        laser = &g_BulletManager.lasers[i];
 
         if (enemy->timer.current % 2 != i)
         {
@@ -366,15 +350,13 @@ void EnemyEclInstr::ExInsReflectBulletsFromLasers(Enemy *enemy, EclRawInstr *ins
                 (laser->endOffset - laser->startOffset) / 2.0f + laser->startOffset + laser->pos.x;
             center.y = laser->pos.y;
             sincosf(&sine, &cosine, laser->angle);
-            bullet = g_BulletManager.bullets;
-            for (j = 0; j < MAX_BULLETS; j++, bullet++)
-            {
+            g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
                 if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
                 {
-                    continue;
+                    return;
                 }
 
-                if (bullet->sprites.spriteBullet.sprite &&
+                if (bullet->payload->sprites.spriteBullet.sprite &&
                     IsPointInRotatedRect(&bullet->pos, &center, &size, &laser->pos, sine, cosine))
                 {
                     if (bullet->state2 > 0)
@@ -401,13 +383,13 @@ void EnemyEclInstr::ExInsReflectBulletsFromLasers(Enemy *enemy, EclRawInstr *ins
                             bullet->angle,
                             g_Supervisor.effectiveFramerateMultiplier * bullet->speed);
                         bullet->state2 = 10;
-                        bullet->sprites = g_BulletManager.bulletTypeTemplates[5];
-                        g_AnmManager->SetActiveSprite(&bullet->sprites.spriteBullet,
-                                                      bullet->sprites.spriteBullet.activeSpriteIdx +
+                        bullet->payload->sprites.Replace(g_BulletManager.bulletTypeTemplates[5], bullet->state);
+                        g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
+                                                      bullet->payload->sprites.spriteBullet.activeSpriteIdx +
                                                           bullet->spriteOffset);
                     }
                 }
-            }
+            });
         }
     }
 }
@@ -421,20 +403,15 @@ void EnemyEclInstr::ExInsShootBulletsAlongLaser(Enemy *enemy, EclRawInstr *instr
     i32 i;
     Laser *laser;
     f32 dirX;
-    Bullet *bullet;
     ZunVec3 size;
     f32 dot;
     f32 sine;
-    i32 j;
     f32 dirY;
 
-    laser = g_BulletManager.lasers;
-    for (i = 0; i < ARRAY_SIZE_SIGNED(g_BulletManager.lasers); i++, laser++)
+    for (i = g_BulletManager.laserSlots.Next(0); i < ARRAY_SIZE_SIGNED(g_BulletManager.lasers);
+         i = g_BulletManager.laserSlots.Next(i + 1))
     {
-        if (!laser->isInUse)
-        {
-            continue;
-        }
+        laser = &g_BulletManager.lasers[i];
 
         if (i % 3 != enemy->timer.current % 3)
         {
@@ -451,15 +428,13 @@ void EnemyEclInstr::ExInsShootBulletsAlongLaser(Enemy *enemy, EclRawInstr *instr
             sincosf(&sine, &cosine, laser->angle);
             dirX = -sine;
             dirY = cosine;
-            bullet = g_BulletManager.bullets;
-            for (j = 0; j < MAX_BULLETS; j++, bullet++)
-            {
+            g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
                 if (bullet->state == BULLET_INACTIVE || bullet->state == BULLET_DESPAWN)
                 {
-                    continue;
+                    return;
                 }
 
-                if (bullet->sprites.spriteBullet.sprite && bullet->state2 != i + 1 &&
+                if (bullet->payload->sprites.spriteBullet.sprite && bullet->state2 != i + 1 &&
                     bullet->state2 >= 0 &&
                     IsPointInRotatedRect(&bullet->pos, &center, &size, &laser->pos, sine, cosine))
                 {
@@ -482,9 +457,9 @@ void EnemyEclInstr::ExInsShootBulletsAlongLaser(Enemy *enemy, EclRawInstr *instr
                         bullet->velocity.x = -dirX;
                         bullet->velocity.y = -dirY;
                     }
-                    bullet->sprites = g_BulletManager.bulletTypeTemplates[5];
-                    g_AnmManager->SetActiveSprite(&bullet->sprites.spriteBullet,
-                                                  bullet->sprites.spriteBullet.activeSpriteIdx +
+                    bullet->payload->sprites.Replace(g_BulletManager.bulletTypeTemplates[5], bullet->state);
+                    g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
+                                                  bullet->payload->sprites.spriteBullet.activeSpriteIdx +
                                                       bullet->spriteOffset);
                     bullet->angle = atan2f(bullet->velocity.y, bullet->velocity.x);
                     bullet->velocity.FromAngleMagnitude(bullet->angle, bullet->speed);
@@ -497,7 +472,7 @@ void EnemyEclInstr::ExInsShootBulletsAlongLaser(Enemy *enemy, EclRawInstr *instr
                         bullet->state2 = i + 1;
                     }
                 }
-            }
+            });
         }
     }
 }
@@ -515,56 +490,48 @@ void EnemyEclInstr::ExInsYoumuSetGameSpeed(Enemy *enemy, EclRawInstr *instr)
 {
     (void)enemy;
 
-    Bullet *bullet;
-    i32 i;
 
     g_Supervisor.effectiveFramerateMultiplier = 1.0f / (f32)instr->args[1].i;
     g_Stage.spellcardVms[0].pendingInterrupt = 2;
     g_Stage.spellcardVms[1].pendingInterrupt = 2;
-    bullet = g_BulletManager.bullets;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
 
         bullet->velocity *= g_Supervisor.effectiveFramerateMultiplier;
-        bullet->sprites.spriteBullet.baseSpriteIdx = bullet->sprites.spriteBullet.activeSpriteIdx;
-        if (bullet->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_ARROWHEAD &&
-            bullet->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_ARROWHEAD_WHITE)
+        bullet->payload->sprites.spriteBullet.baseSpriteIdx = bullet->payload->sprites.spriteBullet.activeSpriteIdx;
+        if (bullet->payload->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_ARROWHEAD &&
+            bullet->payload->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_ARROWHEAD_WHITE)
         {
-            g_AnmManager->SetActiveSprite(&bullet->sprites.spriteBullet,
+            g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
                                           ANM_SPRITE_BULLETS_ARROWHEAD_WHITE);
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsYoumuRestoreGameSpeed(Enemy *enemy, EclRawInstr *instr)
 {
     (void)enemy;
 
-    Bullet *bullet;
     f32 fps;
-    i32 i;
 
-    bullet = g_BulletManager.bullets;
     fps = 1.0f / g_Supervisor.effectiveFramerateMultiplier;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
 
         bullet->velocity *= fps;
-        if (bullet->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_ARROWHEAD &&
-            bullet->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_ARROWHEAD_WHITE)
+        if (bullet->payload->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_ARROWHEAD &&
+            bullet->payload->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_ARROWHEAD_WHITE)
         {
-            g_AnmManager->SetActiveSprite(&bullet->sprites.spriteBullet,
-                                          bullet->sprites.spriteBullet.baseSpriteIdx);
+            g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
+                                          bullet->payload->sprites.spriteBullet.baseSpriteIdx);
         }
-    }
+    });
     g_Supervisor.effectiveFramerateMultiplier = 1.0f / (f32)instr->args[1].i;
     if (g_Supervisor.effectiveFramerateMultiplier < 1.0f)
     {
@@ -578,8 +545,6 @@ void EnemyEclInstr::ExInsYoumuRestoreGameSpeed(Enemy *enemy, EclRawInstr *instr)
 void EnemyEclInstr::ExInsBurstLargeBullets(Enemy *enemy, EclRawInstr *instr)
 {
     i32 j;
-    Bullet *bullet = g_BulletManager.bullets;
-    i32 i;
     i32 numBullets;
     EnemyBulletShooter bulletProps;
 
@@ -589,18 +554,17 @@ void EnemyEclInstr::ExInsBurstLargeBullets(Enemy *enemy, EclRawInstr *instr)
                  : g_GameManager.difficulty == DIFF_NORMAL ? 18
                  : g_GameManager.difficulty == DIFF_HARD   ? 22
                                                            : 25;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
 
         if ((g_GameManager.difficulty < DIFF_HARD &&
-             bullet->sprites.spriteBullet.sprite->heightPx > 48.0f &&
+             bullet->payload->sprites.spriteBullet.sprite->heightPx > 48.0f &&
              bullet->pos.y > enemy->pos.y - 64.0f && bullet->pos.y < enemy->pos.y + 64.0f) ||
             (g_GameManager.difficulty >= DIFF_HARD &&
-             bullet->sprites.spriteBullet.sprite->heightPx > 48.0f &&
+             bullet->payload->sprites.spriteBullet.sprite->heightPx > 48.0f &&
              bullet->pos.y > enemy->pos.y - 48.0f && bullet->pos.y < enemy->pos.y + 48.0f))
         {
             for (j = 0; j < numBullets; j++)
@@ -645,22 +609,18 @@ void EnemyEclInstr::ExInsBurstLargeBullets(Enemy *enemy, EclRawInstr *instr)
             }
             g_BulletManager.ReleaseBullet(bullet);
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsYoumuCurveBulletsBelow(Enemy *enemy, EclRawInstr *instr)
 {
     (void)instr;
 
-    Bullet *bullet;
-    i32 i;
 
-    bullet = g_BulletManager.bullets;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned i) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
 
         if (bullet->state2 == 0 && bullet->pos.y > enemy->pos.y && bullet->pos.y < 352.0f &&
@@ -670,7 +630,7 @@ void EnemyEclInstr::ExInsYoumuCurveBulletsBelow(Enemy *enemy, EclRawInstr *instr
                                          -bullet->speed / 180.0f);
             bullet->state2 = 1;
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsYoumuRedirectBulletsToPlayer(Enemy *enemy, EclRawInstr *instr)
@@ -678,16 +638,12 @@ void EnemyEclInstr::ExInsYoumuRedirectBulletsToPlayer(Enemy *enemy, EclRawInstr 
     (void)enemy;
     (void)instr;
 
-    Bullet *bullet;
-    i32 i;
 
-    bullet = g_BulletManager.bullets;
     ScreenEffect::RegisterChain(SCREEN_EFFECT_PULSE, 16, 1, 0x50cfcfff, 0);
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
 
         if (bullet->state2 == 1)
@@ -697,7 +653,7 @@ void EnemyEclInstr::ExInsYoumuRedirectBulletsToPlayer(Enemy *enemy, EclRawInstr 
             bullet->ClearCommand(1);
             bullet->state2 = 2;
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsFlashScreen(Enemy *enemy, EclRawInstr *instr)
@@ -709,19 +665,16 @@ void EnemyEclInstr::ExInsYuyukoTransformButterflyBullets(Enemy *enemy, EclRawIns
 {
     (void)instr;
 
-    Bullet *bullet = g_BulletManager.bullets;
     EnemyBulletShooter bulletProps;
-    i32 i;
 
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
         if (bullet->state2 == 0 &&
-            bullet->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_BUTTERFLY &&
-            bullet->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_BUTTERFLY_WHITE)
+            bullet->payload->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_BUTTERFLY &&
+            bullet->payload->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_BUTTERFLY_WHITE)
         {
             bulletProps.pos = bullet->pos;
             bulletProps.sprite = 0;
@@ -735,7 +688,7 @@ void EnemyEclInstr::ExInsYuyukoTransformButterflyBullets(Enemy *enemy, EclRawIns
             bulletProps.aimMode = 1;
             g_BulletManager.SpawnBulletPattern(&bulletProps);
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsYuyukoButterflySpawnEnemy(Enemy *enemy, EclRawInstr *instr)
@@ -744,22 +697,18 @@ void EnemyEclInstr::ExInsYuyukoButterflySpawnEnemy(Enemy *enemy, EclRawInstr *in
 
     f32 angleOffset;
     EclContextArgs args;
-    Bullet *bullet;
-    i32 i;
 
-    bullet = g_BulletManager.bullets;
     args = enemy->currentContext.eclContextArgs;
     angleOffset = -ZUN_PI;
     ScreenEffect::RegisterChain(SCREEN_EFFECT_PULSE, 12, 1, 0x80cfcfff, 0);
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
 
         if (bullet->state2 == 0 &&
-            bullet->sprites.spriteBullet.activeSpriteIdx == ANM_SPRITE_BULLETS_BUTTERFLY_LBLUE)
+            bullet->payload->sprites.spriteBullet.activeSpriteIdx == ANM_SPRITE_BULLETS_BUTTERFLY_LBLUE)
         {
             args.floatVars1[0] = bullet->angle;
             args.floatVars1[7] = angleOffset;
@@ -768,55 +717,48 @@ void EnemyEclInstr::ExInsYuyukoButterflySpawnEnemy(Enemy *enemy, EclRawInstr *in
                                         &args);
             g_BulletManager.ReleaseBullet(bullet);
         }
-        else if (bullet->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_BUTTERFLY &&
-                 bullet->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_BUTTERFLY_WHITE)
+        else if (bullet->payload->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_BUTTERFLY &&
+                 bullet->payload->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_BUTTERFLY_WHITE)
         {
             g_BulletManager.ReleaseBullet(bullet);
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsYuyukoCountButterflyBullets(Enemy *enemy, EclRawInstr *instr)
 {
     (void)instr;
 
-    Bullet *bullet;
-    i32 i;
 
-    bullet = g_BulletManager.bullets;
     enemy->currentContext.eclContextArgs.intVars1[0] = 0;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
         if (bullet->state2 == 0 &&
-            bullet->sprites.spriteBullet.activeSpriteIdx == ANM_SPRITE_BULLETS_BUTTERFLY_LBLUE)
+            bullet->payload->sprites.spriteBullet.activeSpriteIdx == ANM_SPRITE_BULLETS_BUTTERFLY_LBLUE)
         {
             enemy->currentContext.eclContextArgs.intVars1[0]++;
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsBurstLargeBullets2(Enemy *enemy, EclRawInstr *instr)
 {
     i32 j;
-    Bullet *bullet = g_BulletManager.bullets;
-    i32 i;
     EnemyBulletShooter bulletProps;
     f32 triggerHeight;
 
     triggerHeight = g_GameManager.difficulty == DIFF_HARD ? 128.0f : 180.0f;
     ScreenEffect::RegisterChain(SCREEN_EFFECT_PULSE, 8, 1, 0x50cfcfff, 0);
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
 
-        if (bullet->sprites.spriteBullet.sprite->heightPx > 48.0f &&
+        if (bullet->payload->sprites.spriteBullet.sprite->heightPx > 48.0f &&
             enemy->pos.y - triggerHeight < bullet->pos.y &&
             bullet->pos.y < triggerHeight + enemy->pos.y)
         {
@@ -862,7 +804,7 @@ void EnemyEclInstr::ExInsBurstLargeBullets2(Enemy *enemy, EclRawInstr *instr)
             }
             g_BulletManager.ReleaseBullet(bullet);
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsYuyukoFadeOutMusic(Enemy *enemy, EclRawInstr *instr)
@@ -888,10 +830,8 @@ void EnemyEclInstr::ExInsSpawnBulletsWithDirChange(Enemy *enemy, EclRawInstr *in
 {
     (void)instr;
 
-    Bullet *bullet = g_BulletManager.bullets;
     u32 timerMod2;
     EnemyBulletShooter bulletProps;
-    i32 i;
 
     if (enemy->timer.current % 3 == 0)
     {
@@ -899,14 +839,13 @@ void EnemyEclInstr::ExInsSpawnBulletsWithDirChange(Enemy *enemy, EclRawInstr *in
     }
 
     timerMod2 = enemy->timer.current % 2;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
         if ((bullet->exFlags & 0x40U) == 0 && bullet->pos.y < 320.0f &&
-            bullet->sprites.spriteBullet.sprite->heightPx > 60.0f)
+            bullet->payload->sprites.spriteBullet.sprite->heightPx > 60.0f)
         {
             bulletProps.pos = bullet->pos;
             if (timerMod2 != 0)
@@ -948,17 +887,15 @@ void EnemyEclInstr::ExInsSpawnBulletsWithDirChange(Enemy *enemy, EclRawInstr *in
             }
             g_BulletManager.SpawnBulletPattern(&bulletProps);
         }
-    }
+    });
 }
 
 void EnemyEclInstr::ExInsSpawnBulletsWithDirChange2(Enemy *enemy, EclRawInstr *instr)
 {
     (void)instr;
 
-    Bullet *bullet = g_BulletManager.bullets;
     i32 timerMod3;
     EnemyBulletShooter bulletProps;
-    i32 i;
 
     if (enemy->timer.current % 3 == 2)
     {
@@ -966,14 +903,13 @@ void EnemyEclInstr::ExInsSpawnBulletsWithDirChange2(Enemy *enemy, EclRawInstr *i
     }
 
     timerMod3 = enemy->timer.current % 3;
-    for (i = 0; i < MAX_BULLETS; i++, bullet++)
-    {
+    g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
-            continue;
+            return;
         }
         if ((bullet->exFlags & 0x40U) == 0 && bullet->pos.y < 320.0f &&
-            bullet->sprites.spriteBullet.sprite->heightPx > 60.0f)
+            bullet->payload->sprites.spriteBullet.sprite->heightPx > 60.0f)
         {
             bulletProps.pos = bullet->pos;
             if (timerMod3 != 0)
@@ -1007,5 +943,5 @@ void EnemyEclInstr::ExInsSpawnBulletsWithDirChange2(Enemy *enemy, EclRawInstr *i
             }
             g_BulletManager.SpawnBulletPattern(&bulletProps);
         }
-    }
+    });
 }

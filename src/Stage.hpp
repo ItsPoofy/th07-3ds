@@ -1,4 +1,5 @@
 #pragma once
+#include <touhou_ctr/StageLayers.hpp>
 
 #include "AnmVm.hpp"
 #include "ScreenEffect.hpp"
@@ -182,7 +183,16 @@ struct Stage
     i32 quadCount;
     i32 objectsCount;
     StdRawObject **objects;
-    StdRawInstance *objectInstances;
+    struct RenderInstance
+    {
+        StdRawObject *object;
+        const StdRawInstance *instance;
+        ZunVec3 origin;
+        ZunVec3 halfSize;
+        float radius;
+    };
+    RenderInstance *renderInstances;
+    TouhouCtr::StageLayers<4> layers;
     StdRawInstr *beginningOfScript;
     ZunTimer scriptTime;
     i32 instructionIndex;

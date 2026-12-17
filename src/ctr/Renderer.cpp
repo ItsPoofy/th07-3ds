@@ -1,10 +1,16 @@
+#include <touhou_ctr/AffineQuad.hpp>
 #include "Renderer.hpp"
+#include "AnmIdx.hpp"
+#include "AnmManager.hpp"
 #include "Display.hpp"
 #include "Menu.hpp"
 #include <cmath>
+#include <cstdio>
 #include "GameplayHud.hpp"
 #include "Supervisor.hpp"
+#include "Diagnostics.hpp"
 #include <touhou_ctr/SceneRaster.hpp>
+#include <touhou_ctr/VramTexture.hpp>
 #include <touhou_ctr/sprite_shader.hpp>
 #include <algorithm>
 #include <memory>
@@ -30,34 +36,45 @@ bool Renderer::Init()
         return false;
     }
     initialized = true;
+    frames.Attach(pipeline.state);
     if (!InitDisplay() || !C3D_TexInitVRAM(&scene, 1024, 512, GPU_RGBA8))
     {
         return false;
     }
     C3D_TexSetFilter(&scene, GPU_LINEAR, GPU_LINEAR);
     C3D_TexSetWrap(&scene, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-    target = C3D_RenderTargetCreateFromTex(&scene, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH24);
-    if (!target || !pipeline.Initialize(touhou_ctr_sprite_shader, sizeof(touhou_ctr_sprite_shader), Capacity))
+    // The PC game renders with a 16-bit depth buffer.
+    target = C3D_RenderTargetCreateFromTex(&scene, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH16);
+    if (!target || !pipeline.Initialize(touhou_ctr_sprite_shader, sizeof(touhou_ctr_sprite_shader), Capacity, 832 * 4))
     {
         return false;
     }
-    arena = pipeline.Arena();
     clip = pipeline.ClipLocation();
     uv = pipeline.TextureLocation();
     for (auto &m : matrices)
     {
         m.Identity();
     }
-    Log("Citro3D ready");
+    TouhouCtr::Log::Startup("Citro3D ready");
     return true;
 }
+
+bool Renderer::TakeResume()
+{
+    if (!frames.TakeResume())
+        return false;
+    dirty = uvDirty = fogDirty = true;
+    textureValid = false;
+    return true;
+}
+
 void Renderer::Exit()
 {
     if (!initialized)
     {
         return;
     }
-    Finish();
+    PrepareForExit();
     ShutdownDisplay();
     for (auto &t : textures)
     {
@@ -75,33 +92,52 @@ void Renderer::Exit()
         C3D_TexDelete(&scene);
     }
     pipeline.Shutdown();
-    arena = nullptr;
     C3D_Fini();
     gfxExit();
     initialized = false;
 }
 
+// The most sampled textures during spell cards, most sampled first. Each moves
+// to VRAM while space remains. Stage 4's boss fight samples its third
+// background sheet most, so it goes before the larger stage sheets.
+const int Renderer::HotTextures[11] = {ANM_FILE_BULLETS_0,  ANM_FILE_BULLETS_1,  ANM_FILE_BULLETS_2,
+                                       ANM_FILE_BULLETS_3,  ANM_FILE_ASCII_0,    ANM_FILE_STAGE4_BG3,
+                                       ANM_FILE_STAGE_BG,   ANM_FILE_STAGE4_BG2, ANM_FILE_STAGE4_BG4,
+                                       ANM_FILE_STAGE4_BG5, ANM_FILE_PLAYER};
+
 void Renderer::BeginFrame()
 {
-    if (open)
+    if (frames.IsOpen())
     {
         return;
     }
-    open = C3D_FrameBegin(0);
-    if (!open)
+    const bool begun = frames.Begin();
+    if (!begun)
     {
         return;
     }
     // FrameBegin has drained the previous segment's reads.
     ++segment;
-    cursor = 0;
+    if (promoteTextures && g_AnmManager)
+    {
+        promoteTextures = false;
+        for (const int file : HotTextures)
+        {
+            const unsigned id = g_AnmManager->textures[file].id;
+            // The queued upload uses the destination even before its first draw.
+            if (id && TouhouCtr::MoveTextureToVram(frames, textures[id].gpu))
+                textures[id].lastSampled = segment;
+        }
+    }
+    pipeline.ResetArena();
+    pendingBits = 0;
     wideMenu = clipResult = false;
     dirty = true;
     textureValid = false;
     fogDirty = true;
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
     C3D_FrameDrawOn(target);
-    // FrameBegin follows citro2d composition, which changes citro3d state directly.
+    // FrameBegin follows screen composition, which changes citro3d state directly.
     pipeline.Bind();
     C3D_DepthMap(true, 1, 1);
 }
@@ -112,34 +148,32 @@ void Renderer::EndFrame()
         g_AnmManager->Flush();
     }
 }
-void Renderer::Finish()
-{
-    if (open)
-    {
-        C3D_FrameEnd(0);
-        open = false;
-    }
-    // Wait for queued GPU reads before releasing resources. FrameSync only waits for VBlank.
-    if (C3D_FrameBegin(0))
-    {
-        C3D_FrameEnd(0);
-    }
-}
 void Renderer::SwapBuffers()
 {
-    if (!open)
+    if (!frames.IsOpen() || !frames.CanRender())
     {
         return;
     }
+    FlushClear();
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
     C3D_DepthMap(true, -1, 0);
-    Compose(scene, *this);
-    C2D_Flush();
-    C3D_FrameEnd(0);
-    open = false;
+    if (frames.ShouldKickBeforeComposition())
+        KickRecorded();
+    {
+        TouhouCtr::Profiler::Scope timing(TouhouCtr::Profiler::Metric::Compose);
+        ScreenBatch screen(pipeline);
+        Compose(scene, *this);
+        TouhouCtr::Profiler::SectionScope flushTiming(Diagnostics::Section::ComposeFlush);
+        Ctr::ScreenBatch::Flush();
+    }
+    if (!frames.SubmitDisplay(pipeline))
+        return;
     // Pace once per presentation, before the next HID scan and simulation tick.
-    C3D_FrameSync();
+    {
+        TouhouCtr::Profiler::Scope wait(TouhouCtr::Profiler::Metric::GpuWait);
+        frames.Pace();
+    }
 }
 void Renderer::BeginScene(bool game)
 {
@@ -152,13 +186,17 @@ void Renderer::BeginScene(bool game)
 
 void Renderer::BeginGameplayUi()
 {
-    if (!gameplay || gameplayUi || !open)
+    if (!gameplay || gameplayUi || !frames.IsOpen())
         return;
     g_AnmManager->Flush();
+    FlushClear();
     // A coloured stage clear also fills the reserved UI area. Clear just that
     // rectangle before the first popup, without disturbing the world or depth.
-    if (needsUiClear && cursor + 4 <= Capacity)
+    Vertex *const clear = needsUiClear ? pipeline.Reserve(4) : nullptr;
+    if (clear)
     {
+        pipeline.state.SetTexture(nullptr);
+        textureValid = false;
         C3D_SetViewport(UiLeft, 0, 640, 480);
         C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
         C3D_AlphaTest(false, GPU_ALWAYS, 0);
@@ -168,13 +206,12 @@ void Renderer::BeginGameplayUi()
         for (int i = 0; i < 4; ++i)
         {
             C3D_FVUnifSet(GPU_VERTEX_SHADER, clip + i, i == 0, i == 1, i == 2, i == 3);
-            arena[cursor + i] = {ZunVec3(i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f, 0), {}, {0}};
+            clear[i] = {ZunVec3(i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f, 0), {}, {0}};
         }
         auto *env = C3D_GetTexEnv(0);
         C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR);
         C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-        pipeline.quads.DrawArrays(GPU_TRIANGLE_STRIP, cursor, 4);
-        cursor += 4;
+        pipeline.quads.DrawArrays(GPU_TRIANGLE_STRIP, unsigned(clear - pipeline.Arena()), 4);
         pipeline.state.Invalidate();
     }
     gameplayUi = true;
@@ -185,13 +222,9 @@ void Renderer::BeginGameplayUi()
 void Renderer::Clear(u32 bits)
 {
     BeginFrame();
-    if (!open)
+    if (!frames.IsOpen())
     {
         return;
-    }
-    if (cursor)
-    {
-        C3D_FrameSplit(0);
     }
     const auto c = clearColor.bytes;
     u32 rgba = (u32(c.r) << 24) | (u32(c.g) << 16) | (u32(c.b) << 8) | c.a;
@@ -201,7 +234,29 @@ void Renderer::Clear(u32 bits)
         rgba &= 0xffffff00;
         needsUiClear = rgba != 0;
     }
-    C3D_RenderTargetClear(target, (C3D_ClearBits)bits, rgba, u32(clearDepth * 0xffffff));
+    // Both clears fill the whole target, so a later clear replaces the buffers
+    // it covers. The game clears twice before each stage frame.
+    if (bits & CLEAR_COLOR_BUFFER)
+        pendingColor = rgba;
+    if (bits & CLEAR_DEPTH_BUFFER)
+        pendingDepth = u32(clearDepth * 0xffffff);
+    pendingBits |= bits;
+}
+void Renderer::FlushClear()
+{
+    if (!pendingBits)
+        return;
+    if (pipeline.Used())
+    {
+        // A running queue starts each split at once, so its data must be in memory.
+        if (frames.Kicked())
+            pipeline.FlushArena();
+        C3D_FrameSplit(frames.Kicked() ? GX_CMDLIST_FLUSH : 0);
+        frames.NoteSplit();
+    }
+    C3D_RenderTargetClear(target, (C3D_ClearBits)pendingBits, pendingColor, pendingDepth);
+    pendingBits = 0;
+    frames.NoteEntry();
 }
 void Renderer::SetViewport(const ZunViewport &v)
 {
@@ -223,6 +278,8 @@ void Renderer::SetTransformMatrix(TransformMatrix index, const ZunMatrix &m)
         uvDirty = true;
         return;
     }
+    if (index == MATRIX_MODEL)
+        return; // Applied to each 3D vertex before submission.
     dirty = true;
     if (index == MATRIX_PROJECTION)
     {
@@ -240,14 +297,14 @@ void Renderer::ApplyFog(bool screen)
     if (fogDirty)
     {
         // The depth buffer covers the whole 0-1 range.
-        const auto &p = matrices[MATRIX_PROJECTION].m;
-        C3D_FogLutBind(&fogTables.For({p[2][2], p[2][3], p[3][2], p[3][3], 0, 1, nearFog, farFog}));
+        fogTables.Bind(matrices[MATRIX_PROJECTION].m, 0, 1, nearFog, farFog);
         fogDirty = false;
     }
-    pipeline.state.SetFogColor(C2D_Color32(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
+    pipeline.state.SetFogColor(TouhouCtr::Rgba(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
 }
 void Renderer::Apply(bool screen, bool textured)
 {
+    FlushClear();
     const bool screenChanged = screen != lastScreen;
     const bool transformChanged = dirty || screenChanged ||
                                   (clipResult && textured != (appliedTexture != 0));
@@ -279,7 +336,7 @@ void Renderer::Apply(bool screen, bool textured)
         }
         else
         {
-            m = matrices[MATRIX_MODEL] * matrices[MATRIX_VIEW] * matrices[MATRIX_PROJECTION];
+            m = matrices[MATRIX_VIEW] * matrices[MATRIX_PROJECTION];
         }
         // Preserve fractional placement when rounding the native viewport.
         pipeline.SetClip(m.m, x, y, true, [](float z, float w) { return (z - w) * 0.5f; });
@@ -306,9 +363,10 @@ void Renderer::Apply(bool screen, bool textured)
         }
         uvDirty = false;
     }
+    textureBound = false;
     if (textureChanged)
     {
-        pipeline.state.SetTexture(textured ? &tex.gpu : nullptr);
+        textureBound = pipeline.state.SetTexture(textured ? &tex.gpu : nullptr);
         appliedTexture = textureId;
         textureValid = true;
     }
@@ -325,7 +383,7 @@ void Renderer::Apply(bool screen, bool textured)
     const auto [rgbSource, rgbFunction] = stage(ops[0]);
     const auto [alphaSource, alphaFunction] = stage(ops[1]);
     pipeline.state.SetCombiner({rgbSource, arg, alphaSource, arg, rgbFunction, alphaFunction,
-                       argument == TEX_ARG_TEXTURE ? 0xffffffff : C2D_Color32(c.r, c.g, c.b, c.a)});
+                       argument == TEX_ARG_TEXTURE ? 0xffffffff : TouhouCtr::Rgba(c.r, c.g, c.b, c.a)});
     pipeline.state.SetAlphaTest(enabled[CAPS_ALPHA_TEST], GPU_GEQUAL, alpha);
     pipeline.state.SetDepthTest(enabled[CAPS_DEPTH_TEST],
                        depthFunc == DEPTH_FUNC_ALWAYS ? GPU_ALWAYS : GPU_LEQUAL,
@@ -340,66 +398,106 @@ void Renderer::Apply(bool screen, bool textured)
     const auto alphaSrc = gameplayUi ? (dst == GPU_ONE ? GPU_ZERO : GPU_ONE) : src;
     pipeline.state.SetBlend(src, dst, alphaSrc, dst);
 }
-bool Renderer::PushQuad(const VertexTex1DiffuseXyzrhw *v)
-{
-    if (!open || cursor + 4 > Capacity)
-    {
-        return false;
-    }
-    if (!g_AnmManager->spritesToDraw)
-    {
-        batchStart = cursor;
-    }
-    for (int i = 0; i < 4; i++)
-    {
-        arena[cursor++] = {v[i].pos, v[i].textureUV, v[i].diffuse};
-    }
-    return true;
-}
 void Renderer::DrawQuads(u32 count)
 {
-    if (!open || !count)
+    if (!frames.IsOpen() || !count)
     {
         return;
     }
     Apply(true, true);
     pipeline.quads.Draw(batchStart, count);
+    TouhouCtr::Profiler::CountDraw(count * 4, textureBound);
+    AfterDraw();
 }
+void Renderer::FlushStageQuads()
+{
+    if (!stageCount)
+        return;
+    pipeline.quads.Draw(stageFirst, stageCount);
+    TouhouCtr::Profiler::CountDraw(stageCount * 4, textureBound);
+    stageCount = 0;
+    stageVm = nullptr;
+    AfterDraw();
+}
+
+bool Renderer::RepeatStageQuad(const AnmVm *vm, const Float2 &offset)
+{
+    // Stage instances of the same STD quad differ only in translation.
+    // Billboard draws and layer boundaries close the current batch.
+    if (stageVm != vm || (!vm->skipTransform && (vm->updateScale || vm->updateRotation)))
+        return false;
+
+    auto &translation = matrices[MATRIX_MODEL].m[3];
+    translation[0] = (stageAnchor.x + vm->pos.x) + offset.x;
+    translation[1] = (stageAnchor.y + vm->pos.y) + offset.y;
+    translation[2] = vm->pos.z;
+    DrawStageQuad(vm, stageAnchor);
+    return true;
+}
+
+void Renderer::DrawStageQuad(const AnmVm *vm, const Float2 &anchorOffset)
+{
+    if (!frames.IsOpen())
+        return;
+    // Instances of one STD quad share the VM, material, camera and texture
+    // transform throughout a layer. Only their model translations change.
+    if (stageVm != vm)
+        FlushStageQuads();
+    auto *out = pipeline.Reserve(4);
+    if (!out)
+        return;
+    auto &model = matrices[MATRIX_MODEL];
+    if (!stageCount)
+        affineStage = stageCorners.Prepare(g_Quad3DFallback, model.m);
+    if (affineStage)
+        stageCorners.Write(out, g_Quad3DFallback, model.m[3]);
+    else
+        TouhouCtr::WriteProjectedVertices(out, g_Quad3DFallback, 4, model.m);
+    if (!stageCount)
+    {
+        Apply(false, true);
+        stageFirst = unsigned(out - pipeline.Arena());
+        stageVm = vm;
+        stageAnchor = anchorOffset;
+    }
+    ++stageCount;
+}
+
 void Renderer::DrawPrimitive(PrimitiveType type, i32 first, i32 count)
 {
     DrawPrimitiveUP(type, count, g_Quad3DFallback + first, sizeof(VertexTex1DiffuseXyz));
 }
 void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, i32 stride)
 {
-    if (!open || count <= 0)
+    if (!frames.IsOpen() || count <= 0)
     {
         return;
     }
     const unsigned size = type == PRIM_TRIANGLES ? count * 3 : count + 2;
-    if (size > Capacity - cursor)
+    auto *out = pipeline.Reserve(size);
+    if (!out)
     {
         return;
     }
-    auto *out = arena + cursor;
     const bool screen = stride != sizeof(VertexTex1DiffuseXyz);
     const bool textured = stride != sizeof(VertexDiffuseXyzrhw);
-    for (unsigned i = 0; i < size; ++i)
+    if (!screen)
     {
-        if (!screen)
-        {
-            const auto &v = static_cast<const VertexTex1DiffuseXyz *>(data)[i];
-            out[i] = {v.pos, v.textureUV, v.diffuse};
-        }
-        else if (textured)
-        {
-            const auto &v = static_cast<const VertexTex1DiffuseXyzrhw *>(data)[i];
-            out[i] = {v.pos, v.textureUV, v.diffuse};
-        }
-        else
-        {
-            const auto &v = static_cast<const VertexDiffuseXyzrhw *>(data)[i];
-            out[i] = {v.pos, {}, v.diffuse};
-        }
+        const auto *vertices = static_cast<const VertexTex1DiffuseXyz *>(data);
+        auto &model = matrices[MATRIX_MODEL];
+        TouhouCtr::WriteProjectedVertices(out, vertices, size, model.m);
+    }
+    else if (textured)
+    {
+        const auto *vertices = static_cast<const VertexTex1DiffuseXyzrhw *>(data);
+        for (unsigned i = 0; i < size; ++i)
+            out[i] = {vertices[i].pos, vertices[i].textureUV, vertices[i].diffuse};
+    }
+    else
+    {
+        const auto *vertices = static_cast<const VertexDiffuseXyzrhw *>(data);
+        for (unsigned i = 0; i < size; ++i)
+            out[i] = {vertices[i].pos, {}, vertices[i].diffuse};
     }
     // Fullscreen fades must also cover the side extensions.
     if (wideMenu && !textured && size == 4 && out[0].position.x == 0 && out[1].position.x >= 639 &&
@@ -408,7 +506,6 @@ void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, 
         out[0].position.x = out[2].position.x = -80;
         out[1].position.x = out[3].position.x = 720;
     }
-    cursor += size;
     Apply(screen, textured);
     auto primitive = GPU_TRIANGLES;
     if (type == PRIM_TRIANGLE_STRIP)
@@ -419,6 +516,30 @@ void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, 
     {
         primitive = GPU_TRIANGLE_FAN;
     }
-    pipeline.quads.DrawArrays(primitive, cursor - size, size);
+    pipeline.quads.DrawArrays(primitive, unsigned(out - pipeline.Arena()), size);
+    TouhouCtr::Profiler::CountDraw(size, textureBound);
+    AfterDraw();
+}
+
+void Renderer::KickRecorded()
+{
+    if (!frames.CanStartEarly())
+        return;
+    FlushClear();
+    frames.StartRecorded(pipeline);
+}
+
+void Renderer::KickPassDraws()
+{
+    // While profiling, each draw callback's geometry is its own command list.
+    if (frames.IsOpen() && frames.HasUnstartedDraws() && frames.Queued() < 14)
+        KickRecorded();
+}
+
+void Renderer::AfterDraw()
+{
+    frames.NoteDraw();
+    if (frames.ShouldKick())
+        KickRecorded();
 }
 } // namespace Ctr

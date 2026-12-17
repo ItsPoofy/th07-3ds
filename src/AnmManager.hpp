@@ -1,5 +1,7 @@
 #pragma once
 
+#include <touhou_ctr/Animation.hpp>
+
 #include "AnmVm.hpp"
 
 #include <SDL3/SDL.h>
@@ -136,12 +138,15 @@ struct AnmManager
     void CopyTexture(i32 dstIdx, i32 srcIdx, SDL_Rect *dstRect, SDL_Rect *srcRect);
     ZunResult CreateEmptyTexture(i32 textureIdx, u32 width, u32 height);
     ZunResult Draw(AnmVm *vm);
+    void DrawParticleRun(AnmVm *const *sprites, unsigned count);
     ZunResult DrawBillboard(AnmVm *vm);
     ZunResult Draw3(AnmVm *vm);
     void DrawEndingRect(i32 surfaceIdx, f32 rectX, f32 rectY, f32 rectLeft, f32 rectTop, i32 width,
                         i32 height);
-    ZunResult DrawFacingCamera(AnmVm *vm);
-    ZunResult DrawInner(AnmVm *vm, u32 drawFlags);
+    ZunResult DrawInner(AnmVm *vm);
+    void DrawScoreDigits(AnmVm &vm, const u8 *digits, unsigned count, unsigned bank);
+    void PrepareSprite(AnmVm *vm);
+    ZunColor SpriteColor(const AnmVm *vm) const;
     ZunResult DrawNoRotation(AnmVm *vm, bool snapToPixel = true);
     ZunResult DrawProjected(AnmVm *vm);
     void DrawStringFormat(AnmVm *vm, u32 textColor, u32 outlineType, const char *text, ...);
@@ -153,6 +158,24 @@ struct AnmManager
     static void DrawVmTextFmt(AnmManager *manager, AnmVm *vm, u32 textColor, u32 outlineType,
                               const char *str, ...);
     i32 ExecuteScript(AnmVm *vm);
+    static void AdvanceInterpolations(AnmVm *vm);
+    void AdvanceChannels(AnmVm *vm, bool particle);
+
+    // Most particles wait for a timed instruction or hold their final sprite.
+    // Preserve both timer operations on STOP, including fractional game speeds.
+    i32 TickParticle(AnmVm *vm)
+    {
+        return TouhouCtr::TickAnimation<ANM_STOP, ANM_STOP_HIDE>(
+            vm->currentInstruction, vm->currentTimeInScript.GetCurrent(), vm->pendingInterrupt != 0,
+            g_SuppressAnmAdvance, [&] { return ExecuteScript(vm); },
+            [&](bool hide) {
+                if (hide)
+                    vm->visible = 0;
+                vm->isStopped = 1;
+                vm->currentTimeInScript--;
+            },
+            [&] { AdvanceChannels(vm, true); });
+    }
     void Flush();
     i32 LoadAnm(i32 textureIdx, AnmRawEntry *rawEntry, i32 spriteIdxOffset, u32 ownsMemory,
                 ZunImageInfoEmbedded *image = nullptr);
@@ -426,3 +449,28 @@ struct AnmManager
 };
 
 extern AnmManager *g_AnmManager;
+
+class ParticleStream
+{
+  public:
+    void Append(AnmVm *sprite)
+    {
+        sprites[count++] = sprite;
+        if (count == Capacity)
+            Flush();
+    }
+
+    void Flush()
+    {
+        if (count)
+        {
+            g_AnmManager->DrawParticleRun(sprites, count);
+            count = 0;
+        }
+    }
+
+  private:
+    static constexpr unsigned Capacity = 64;
+    AnmVm *sprites[Capacity];
+    unsigned count = 0;
+};

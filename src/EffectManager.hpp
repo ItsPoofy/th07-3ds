@@ -82,13 +82,19 @@ struct EffectManager
     static void ModifyEffect1eAcceleration();
     static i32 UpdateNoOp(Effect *effect);
 
+    void ReleaseEffect(Effect *effect)
+    {
+        effect->inUseFlag = 0;
+        liveSlots.Exclude(effect - effects);
+    }
+
     Effect *SpawnEffect(i32 effectId, ZunVec3 *pos, i32 numParticles, u32 color);
     Effect *SpawnSpecialEffect(i32 effectId, ZunVec3 *pos, i32 effectIdx, i32 param_4, u32 color);
     Effect *SpawnMovingParticles(i32 effectId, ZunVec3 *pos, ZunVec3 *velocity, i32 numParticles,
                                  u32 color);
     i32 DrawLayer1Effects();
 
-    i32 nextIndex;
+    unsigned nextIndex;
     i32 unused;
     i32 activeEffects;
     f32 globalColorMultiplierR;
@@ -102,8 +108,11 @@ struct EffectManager
     Effect layer3;
     Effect *layerPtrs[4];
     i32 frameCounter;
-    // Effect slots that may be in use. Reset() clears it with the rest of the manager.
+    // Includes special effects. Only the first MAX_NORMAL_EFFECTS slots rotate.
     SlotMask<MAX_EFFECTS + 1> liveSlots;
+
+private:
+    Effect *SpawnParticles(i32 effectId, ZunVec3 *pos, const ZunVec3 *velocity, i32 count, u32 color);
 };
 
 extern EffectManager g_EffectManager;

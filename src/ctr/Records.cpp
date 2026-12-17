@@ -1,3 +1,4 @@
+#include <touhou_ctr/Log.hpp>
 #include "Records.hpp"
 #include "Display.hpp"
 #include "AssetRoot.hpp"
@@ -7,12 +8,15 @@
 #include "MainMenu.hpp"
 #include "Menu.hpp"
 #include "MusicScreen.hpp"
+#include "Renderer.hpp"
+#include "Selection.hpp"
 #include "ResultScreen.hpp"
 #include "SoundPlayer.hpp"
 #include "Supervisor.hpp"
 #include "Training.hpp"
 #include <algorithm>
-#include <citro2d.h>
+#include <touhou_ctr/ScreenTypes.hpp>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -44,6 +48,8 @@ struct View
     int card, step, cursor;
 };
 MainMenu *replays;
+int modeFadeFrame;
+int modeCursor;
 ResultScreen *postGame;
 std::string playedPath;
 View previous;
@@ -67,12 +73,10 @@ float offset, vertical, opacity;
 
 void entrance(int delay, float x, float y)
 {
-    const float t = std::clamp(float(frame - delay) / (PanelEntranceFrames - delay), 0.f, 1.f);
-    const float remaining = (1 - t) * (1 - t) * (1 - t);
-    offset = x * remaining;
-    vertical = y * remaining;
-    const float fade = std::max(0.f, 1 - 1.45f * t);
-    opacity = 1 - fade * fade;
+    const auto motion = PanelMotion(frame, delay);
+    offset = x * motion.remaining;
+    vertical = y * motion.remaining;
+    opacity = motion.opacity;
 }
 
 int wrap(int i, int n)
@@ -119,24 +123,32 @@ bool load()
     char version[4];
     if (!file || fread(version, 4, 1, file.get()) != 1 || memcmp(version, "REC2", 4))
     {
+        TouhouCtr::Log::Error("Invalid or missing records.bin");
         return false;
     }
     if (!readRegions(file.get(), 321, 1024, 512))
+    {
+        TouhouCtr::Log::Error("Short records.bin header");
         return false;
+    }
     for (auto *texture : {&backdrops, &atlas})
     {
         if (!texture->data && !C3D_TexInit(texture, 1024, 512, texture == &atlas ? GPU_RGBA4 : GPU_RGB565))
         {
+            TouhouCtr::Log::Error("records.bin texture allocation failed, linear free %lu KiB",
+                                  static_cast<unsigned long>(linearSpaceFree() / 1024));
             Close();
             return false;
         }
         if (fread(texture->data, texture->size, 1, file.get()) != 1)
         {
+            TouhouCtr::Log::Error("Short records.bin pixels");
             Close();
             return false;
         }
         C3D_TexFlush(texture);
     }
+    C3D_TexSetFilter(&atlas, GPU_LINEAR, GPU_LINEAR);
     return true;
 }
 std::string id(const char *base, int n)
@@ -153,10 +165,14 @@ void tile(const std::string &key, float x, float y, u32 color = White, float sca
     {
         return;
     }
-    C2D_ImageTint tint;
-    C2D_PlainImageTint(&tint, (color & 0xffffff) | (u32((color >> 24) * opacity) << 24), 1);
-    C2D_DrawImageAt({texture, &t}, left, y + vertical - t.height * scale / 2, 0, &tint, w / t.width,
-                    scale);
+    const TouhouCtr::Tint tint = {(color & 0xffffff) | (u32((color >> 24) * opacity) << 24)};
+    float top = y + vertical - t.height * scale / 2;
+    if (scale == 1.f && w == t.width)
+    {
+        left = std::round(left);
+        top = std::round(top);
+    }
+    Ctr::ScreenBatch::Blit({texture, &t}, left, top, tint, w / t.width, scale);
 }
 void mid(const std::string &key, int x, int y, u32 color = White, float scale = 1, int limit = 320)
 {
@@ -194,8 +210,8 @@ void print(int x, int y, int size, u32 color, int width, const char *fmt, Args..
 }
 void rule(int x, int y, int end)
 {
-    C2D_DrawRectSolid(x + offset, y + vertical, 0, end - x, 1,
-                      C2D_Color32(171, 124, 148, int(210 * opacity)));
+    Ctr::ScreenBatch::Solid(x + offset, y + vertical, 0, end - x, 1,
+                      TouhouCtr::Rgba(171, 124, 148, int(210 * opacity)));
 }
 void arrow(int x, int y, int sign = 1)
 {
@@ -275,19 +291,25 @@ void drawFilters()
     {
         option(id("name", i), 160 + playerSpacing * (i - 1), 1, player == i);
     }
-    for (int i = 0; i < 2; i++)
-    {
-        option(id("shot", player * 2 + i), 85 + 132 * i, 2, shot == i);
-        text(i ? "B" : "A", 107 + 132 * i, y + 2 * stride, 13, shot == i ? White : Dim);
-    }
-    rule(26, 192, 294);
+    constexpr int centers[] = {94, 226};
     constexpr const char *actions[] = {"cards", "stats"};
+    constexpr int divider = 192, actionY = (divider + 240) / 2;
+    rule(26, divider, 294);
     for (int i = 0; i < 2; ++i)
     {
-        const int center = 80 + i * 160;
-        mid(actions[i], center, 212);
+        const auto key = id("shot", player * 2 + i);
+        const int width = tiles.at(key).width;
+        constexpr int gap = 4, suffix = 12;
+        const int left = centers[i] - (width + gap + suffix) / 2;
+        const auto ink = shot == i ? White : Dim;
+        tile(key, left, y + 2 * stride, ink);
+        text(i ? "B" : "A", left + width + gap, y + 2 * stride, 13, ink);
+        if (row == 2 && shot == i)
+            arrow(left - 10, y + 2 * stride);
+
+        mid(actions[i], centers[i], actionY);
         if (row == 3 && action == i)
-            arrow(center - int(tiles.at(actions[i]).width) / 2 - 12, 212);
+            arrow(centers[i] - int(tiles.at(actions[i]).width) / 2 - 10, actionY);
     }
 }
 std::string spell(int i)
@@ -531,18 +553,27 @@ void drawReplay(bool top, int step, int cursor)
     mid("slow", 112, grid.slowdown, Rose, 1, 86);
     print(208, grid.slowdown, 14, White, 86, "%.3f%%", double(d.slowdownRate));
     rule(28, grid.divider, 292);
-    if (step == 3)
+    constexpr int buttonY = 207;
+    constexpr float buttonScale = 1.25f;
+    const float panelOpacity = opacity;
+    const float t = float(modeFadeFrame) / MenuFrames;
+    const float blend = t * t * (3 - 2 * t);
+    if (modeFadeFrame < MenuFrames)
     {
+        opacity = panelOpacity * (1 - blend);
+        mid("play", 160, buttonY, White, buttonScale);
+    }
+    if (modeFadeFrame > 0)
+    {
+        opacity = panelOpacity * blend;
         const char *modes[] = {"normal", "skip", "boss"};
         for (int i = 0; i < 3; i++)
         {
-            mid(modes[i], (2 * i + 1) * 320 / 6, 211, cursor == i ? Gold : Dim);
+            mid(modes[i], (2 * i + 1) * 320 / 6, buttonY,
+                modeCursor == i ? Gold : Dim, buttonScale);
         }
     }
-    else
-    {
-        mid("play", 160, 207, White, 1.25f);
-    }
+    opacity = panelOpacity;
 }
 } // namespace
 
@@ -579,12 +610,12 @@ bool Active()
 bool ReloadArt()
 {
     MusicScreen::Release();
-    return load() && MusicScreen::Prepare();
+    return load();
 }
 
 bool Prepare(ScoreDat *data)
 {
-    if (!load() || !MusicScreen::Prepare())
+    if (!load())
     {
         Close();
         return false;
@@ -898,6 +929,17 @@ void StartReturn()
 }
 void OpenTitlePanel(bool music)
 {
+    if (music && Selection::ArtLoaded())
+    {
+        static_cast<Renderer *>(g_Supervisor.gfxDevice)->Finish();
+        Selection::Close();
+    }
+    if (music && !MusicScreen::Prepare())
+    {
+        TouhouCtr::Log::Error("Music Room load failed, linear free %lu KiB",
+                              static_cast<unsigned long>(linearSpaceFree() / 1024));
+        return;
+    }
     LeaveTitle();
     Open(*rankings);
     if (music)
@@ -928,6 +970,8 @@ bool UpdateTitlePanel(MainMenu &menu)
         {
             if (musicActive)
             {
+                static_cast<Renderer *>(g_Supervisor.gfxDevice)->Finish();
+                MusicScreen::Release();
                 g_Supervisor.PlayAudio("bgm/th07_01.mid");
             }
             menu.idleFrames = menu.demoFramesCount = 0;
@@ -963,6 +1007,7 @@ void Open(MainMenu &menu)
     {
         return;
     }
+    modeFadeFrame = 0;
     replays = &menu;
     page = Replay;
     menu.chosenReplay = 0;
@@ -1066,37 +1111,20 @@ static void drawScreen(bool top)
     }
 
     const auto current = currentView();
-    if (replay && transitioning)
+    if (transitioning && frame < ExitFrames)
     {
-        // Only the lower controls change when choosing a stage or playback mode.
-        if (!top && frame < MenuFrames)
-        {
-            float progress = float(frame) / MenuFrames;
-            progress = progress * progress * (3 - 2 * progress);
-            offset = -direction * screenWidth * progress;
-            opacity = 1 - progress;
-            drawPanel(previous, false);
-            offset = direction * screenWidth * (1 - progress);
-            opacity = progress;
-        }
+        const float exit = float(frame) / ExitFrames;
+        offset = -direction * 48 * exit * exit;
+        opacity = 1 - exit;
+        drawPanel(previous, top);
+    }
+    if (top)
+    {
+        entrance(3, opening ? -54 : direction * 54, 4);
     }
     else
     {
-        if (transitioning && frame < ExitFrames)
-        {
-            const float exit = float(frame) / ExitFrames;
-            offset = -direction * 48 * exit * exit;
-            opacity = 1 - exit;
-            drawPanel(previous, top);
-        }
-        if (top)
-        {
-            entrance(3, opening ? -54 : direction * 54, 4);
-        }
-        else
-        {
-            entrance(5, 0, 20);
-        }
+        entrance(5, 0, 20);
     }
     drawPanel(current, top);
 }
@@ -1274,16 +1302,19 @@ bool Update()
 u16 ReplayInput(u32 down)
 {
     auto &m = *replays;
-    if (frame >= MenuFrames - 1 || !transitioning)
+    frame = std::min(PanelEntranceFrames, frame + 1);
+    if (m.menuSubState == 3)
     {
-        previous = currentView();
+        modeCursor = m.cursor;
+        modeFadeFrame = std::min(MenuFrames, modeFadeFrame + 1);
     }
-    frame = std::min(transitioning ? MenuFrames : PanelEntranceFrames, frame + 1);
+    else
+    {
+        modeFadeFrame = std::max(0, modeFadeFrame - 1);
+    }
     int x = tapX, y = tapY;
-    if (frame < MenuFrames && transitioning)
-    {
+    if (modeFadeFrame > 0 && modeFadeFrame < MenuFrames)
         y = -1;
-    }
     if (m.menuSubState == 1)
         m.selectedStage = -1;
     if ((m.menuSubState == 1 || m.menuSubState == 2) && m.replayFilesNum)
@@ -1329,17 +1360,7 @@ u16 ReplayInput(u32 down)
 }
 void ReplayTransition(int previous)
 {
-    if (previous != replays->menuSubState && previous > 0)
-    {
-        if (replays->menuSubState == 4)
-        {
-            return;
-        }
-        slide(previous < replays->menuSubState ? 1 : -1);
-        if (previous == 2 && replays->menuSubState == 3)
-        {
-            select();
-        }
-    }
+    if (previous == 2 && replays->menuSubState == 3)
+        select();
 }
 } // namespace Ctr::Records

@@ -1,3 +1,4 @@
+#include <touhou_ctr/Log.hpp>
 #include "ctr/Training.hpp"
 #include "MainMenu.hpp"
 #include "ctr/Records.hpp"
@@ -2370,8 +2371,11 @@ ZunResult MainMenu::ActualAddedCallback()
     ResultScreen::ParseClrd(scoreDat, g_GameManager.clrd);
     ResultScreen::ParsePscr(scoreDat, &g_GameManager.pscr[0][0][0]);
     ResultScreen::ParseCatk(scoreDat, g_GameManager.catk);
-    if (!Ctr::Selection::Load(scoreDat) || !Ctr::Records::Prepare(scoreDat))
+    Ctr::Selection::LoadScores(scoreDat);
+    if (!Ctr::Records::Prepare(scoreDat))
     {
+        TouhouCtr::Log::Error("Records load failed, linear free %lu KiB",
+                              static_cast<unsigned long>(linearSpaceFree() / 1024));
         ResultScreen::ReleaseScoreDat(scoreDat);
         return ZUN_ERROR;
     }
@@ -2441,9 +2445,11 @@ ZunResult MainMenu::ActualAddedCallback()
     }
     g_GameManager.phantasmUnlocked = g_GameManager.HasUnlockedPhantasmAndMaxClears();
     Ctr::ResetTitle();
+    TouhouCtr::Log::Startup("Loading title surfaces");
     if (g_AnmManager->LoadSurface(0, "data/title/title00.jpg") != ZUN_SUCCESS ||
         g_AnmManager->LoadSurface(1, "data/title/select00.jpg") != ZUN_SUCCESS)
     {
+        TouhouCtr::Log::Error("Could not load title-wide.tex or select00.jpg");
         return ZUN_ERROR;
     }
     this->menuState = MENU_STATE_PRE_INPUT;
@@ -2474,11 +2480,15 @@ ZunResult MainMenu::ActualAddedCallback()
     g_GameManager.practice = 0;
     if (g_AnmManager->LoadAnms(ANM_FILE_TITLE, "data/title01.anm", ANM_OFFSET_TITLE) != ZUN_SUCCESS)
     {
+        TouhouCtr::Log::Error("Could not load title01.anm");
         return ZUN_ERROR;
     }
 
     if (Ctr::settings.english && !Ctr::LoadTitleArt())
+    {
+        TouhouCtr::Log::Error("English title art load failed");
         return ZUN_ERROR;
+    }
     if (!g_GameManager.demo)
     {
         if (g_Supervisor.prevState != SUPERVISOR_STATE_RESULTSCREEN)

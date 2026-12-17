@@ -667,6 +667,7 @@ void EclManager::BeginSpellcard(Enemy *enemy, EclRawInstr *instr)
     g_EnemyManager.spellcardInfo.isActive = 1;
     g_EnemyManager.spellcardInfo.isCapturing = 1;
     g_EnemyManager.spellcardInfo.spellcardIdx = instr->args[0].us[1];
+    Ctr::Hud::BeginSpell(g_EnemyManager.spellcardInfo.spellcardIdx);
     Ctr::Training::RecordSpell(g_EnemyManager.spellcardInfo.spellcardIdx);
     g_EnemyManager.spellcardInfo.captureScore =
         g_SpellcardScore[g_EnemyManager.spellcardInfo.spellcardIdx];
@@ -682,7 +683,7 @@ void EclManager::BeginSpellcard(Enemy *enemy, EclRawInstr *instr)
     enemy->bulletRankAmount2High = 0;
     enemy->specialEffect = g_EffectManager.SpawnSpecialEffect(25, &enemy->pos, 1, 1, 0xffffffff);
     enemy->specialEffect->vm.interpStartTimes[4] = 0;
-    enemy->specialEffect->vm.interpEndTimes[4] = enemy->timerCallbackThreshold;
+    enemy->specialEffect->vm.SetInterpolationEnd(4, enemy->timerCallbackThreshold);
     enemy->specialEffect->vm.easeModes[4] = 0;
     enemy->specialEffect->vm.scaleInterpInitial = enemy->specialEffect->vm.scale;
     enemy->specialEffect->vm.scaleInterpFinal.x = 1.0f / 8.0f;
@@ -822,7 +823,7 @@ void EclManager::EndSpellcard()
         {
             if (g_EnemyManager.bosses[j] && g_EnemyManager.bosses[j]->specialEffect != NULL)
             {
-                g_EnemyManager.bosses[j]->specialEffect->inUseFlag = 0;
+                g_EffectManager.ReleaseEffect(g_EnemyManager.bosses[j]->specialEffect);
                 g_EnemyManager.bosses[j]->specialEffect = NULL;
             }
         }

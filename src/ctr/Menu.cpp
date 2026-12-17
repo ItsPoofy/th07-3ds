@@ -1,5 +1,6 @@
 #include <bunbunmaru.hpp>
 #include "Training.hpp"
+#include "Diagnostics.hpp"
 #include "AsciiManager.hpp"
 #include "Renderer.hpp"
 #include "AssetRoot.hpp"
@@ -60,6 +61,7 @@ enum Page
     Display,
     Audio,
     Content,
+    Diagnostics,
     Keys
 };
 Page page = Main;
@@ -67,7 +69,12 @@ struct Panel
 {
     Page page;
     int cursor;
+    // The first shown row of a scrolled page.
+    int first = 0;
 };
+// Longer pages scroll to keep the cursor among this many rows.
+constexpr int VisibleRows = 8;
+int firstShown = 0;
 Panel current{}, previous{};
 MainMenu *titleMenu = nullptr;
 bool waitingForStart = true;
@@ -114,25 +121,31 @@ void DrawTitleSnow()
         flake.x += flake.drift;
         flake.y += flake.fall;
         flake.angle += flake.spin;
-        C2D_ImageTint tint;
+        TouhouCtr::Tint tint;
         const float opacity = (.22f + flake.scale) * (.65f + .35f * flake.x / 320);
-        C2D_AlphaImageTint(&tint, opacity);
+        tint = TouhouCtr::Tint::Opacity(opacity);
         if (i >= regularFlakes)
         {
             for (int trail = 0; trail < 4; ++trail)
             {
-                C2D_AlphaImageTint(&tint, opacity * (.4f - .09f * trail));
-                C2D_DrawImageAtRotated(image, flake.x - trail, flake.y - trail * 1.5f, 0,
-                                       flake.angle, &tint, flake.scale, flake.scale);
+                tint = TouhouCtr::Tint::Opacity(opacity * (.4f - .09f * trail));
+                Ctr::ScreenBatch::Rotated(image, flake.x - trail, flake.y - trail * 1.5f, flake.angle, tint.color, flake.scale, flake.scale);
             }
         }
         else
         {
-            C2D_DrawImageAtRotated(image, flake.x, flake.y, 0, flake.angle, &tint, flake.scale, flake.scale);
+            Ctr::ScreenBatch::Rotated(image, flake.x, flake.y, flake.angle, tint.color, flake.scale, flake.scale);
         }
     }
 }
 int transitionFrame = MenuFrames;
+int settingsFrame = 0;
+
+bool SettingsTransition()
+{
+    return current.page == Main ? settingsFrame > 0 : settingsFrame < PanelEntranceFrames;
+}
+
 int tappedRow = -1;
 int highlightFrames = 0;
 bool visible = false, remap = false, locked = true;
@@ -142,19 +155,23 @@ constexpr u32 keys[] = {KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_START};
 constexpr u16 commands[] = {TH_BUTTON_SHOOT, TH_BUTTON_BOMB, TH_BUTTON_FOCUS, TH_BUTTON_MENU,
                             TH_BUTTON_SKIP};
 constexpr const char *names[] = {"key:A", "key:B", "key:X", "key:Y", "key:L", "key:R", "key:START"};
-constexpr const char *titles[] = {"", "Option", "Gameplay", "Controls", "Display", "Audio", "Content", "Key Config"};
+constexpr const char *titles[] = {"",      "Option",  "Gameplay",    "Controls",  "Display",
+                                  "Audio", "Content", "Diagnostics", "Key Config"};
 constexpr const char *mainRows[] = {"Start", "Extra Start", "Practice Start", "Replay",
                                     "Score", "Music Room", "Option"};
-constexpr const char *options[] = {"Gameplay", "Controls", "Display", "Audio", "Content", "Check for Updates"};
+constexpr const char *options[] = {"Gameplay", "Controls",    "Display",          "Audio",
+                                   "Content",  "Diagnostics", "Check for Updates"};
 constexpr const char *content[] = {"Language", "Player Sprites", "Reset Defaults", "Back"};
-constexpr const char *gameplay[] = {"Player", "SlowMode", "PoC", "Back"};
+constexpr const char *gameplay[] = {"Player", "SlowMode", "PoC", "Catch Up", "Back"};
 constexpr const char *controls[] = {"Toggle Fire", "Toggle Focus", "Key Config", "Back"};
 constexpr const char *display[] = {"Screen Mode", "Focus Hitbox", "Quick Info", "Boss Bar",
                                    "FPS Counter", "Rank Display", "Back"};
-constexpr const char *audio[] = {"BGM", "SFX", "Sound Effect", "Back"};
+constexpr const char *audio[] = {"BGM", "SFX", "Sound Effect", "Allow 200%", "Back"};
+constexpr const char *diagnostics[] = {"Performance Log", "Error Log", "Startup Log", "Lifecycle Log", "Scene Log", "Frame Log", "GPU Log", "Texture Log", "Memory Log", "Audio Log", "Input Log", "Replay Log", "Timing Log", "Back"};
+static_assert(std::size(diagnostics) == 2 + unsigned(TouhouCtr::Log::Category::Count));
 constexpr const char *bindings[] = {"key:Shot", "key:Bomb", "key:Slow", "key:Pause", "key:Skip", "key:Back"};
-constexpr std::span<const char *const> rows[] = {mainRows, options, gameplay, controls,
-                                                 display, audio, content, bindings};
+constexpr std::span<const char *const> rows[] = {mainRows, options, gameplay, controls, display,
+                                                 audio,    content, diagnostics, bindings};
 constexpr const char *modes[] = {"Top", "Original", "Top Alt"};
 struct RowLayout
 {
@@ -172,6 +189,8 @@ RowLayout Layout(Page view)
         return {48, 26};
     case Keys:
         return {36, 24};
+    case Diagnostics:
+        return {40, 24};
     default:
         return {40, 27};
     }
@@ -179,7 +198,8 @@ RowLayout Layout(Page view)
 
 void TouchRow(int x, int y)
 {
-    if (Bunbunmaru::Active() || waitingForStart || remap || !titleMenu || !TitlePanel(*titleMenu) || transitionFrame < MenuFrames)
+    if (Bunbunmaru::Active() || waitingForStart || remap || !titleMenu || !TitlePanel(*titleMenu) ||
+        transitionFrame < MenuFrames || SettingsTransition())
     {
         return;
     }
@@ -189,8 +209,8 @@ void TouchRow(int x, int y)
     {
         return;
     }
-    const int row = (y - top) / layout.spacing;
-    if (row >= int(rows[page].size()) || (page == Main && row == 1 && locked))
+    const int row = (y - top) / layout.spacing + firstShown;
+    if (row >= std::min<int>(rows[page].size(), firstShown + VisibleRows) || (page == Main && row == 1 && locked))
     {
         return;
     }
@@ -203,7 +223,7 @@ void TouchRow(int x, int y)
         titleMenu->demoFramesCount = 0;
         return;
     }
-    const bool adjustable = page >= Gameplay && page <= Content && !(page == Content && row == 2) &&
+    const bool adjustable = page >= Gameplay && page <= Diagnostics && !(page == Content && row == 2) &&
                             row + 1 < int(rows[page].size()) && !(page == Controls && row == 2);
     if (adjustable && x < 160)
     {
@@ -215,6 +235,10 @@ void TouchRow(int x, int y)
     }
 }
 
+void ApplyDiagnostics()
+{
+    Diagnostics::Apply(settings.performanceLog, settings.logCategories[0] | settings.logCategories[1] << 8);
+}
 void Save()
 {
     if (auto *file = fopen("display.cfg", "wb"))
@@ -240,6 +264,8 @@ const char *Value(Page panel, int cursor, int row)
             return settings.english ? "English" : "日本語";
         return row == 1 ? (settings.newSprites ? "New" : "OG") : nullptr;
     case Gameplay:
+        if (row == 3)
+            return Switch(settings.catchUp);
         if (row == 2)
             return settings.autoCollect ? "Always" : "Max Power Only";
         return row == 1 ? Switch(g_Supervisor.cfg.slowMode) : nullptr;
@@ -271,7 +297,13 @@ const char *Value(Page panel, int cursor, int row)
         }
         break;
     case Audio:
+        if (row == 3)
+            return Switch(settings.allowBoost);
         return row == 2 ? Switch(g_Supervisor.cfg.playSounds) : nullptr;
+    case Diagnostics:
+        if (row == 0)
+            return !settings.performanceLog ? "Off" : TouhouCtr::Profiler::Failed() ? "Error" : "On";
+        return Switch((settings.logCategories[0] | settings.logCategories[1] << 8) & (1u << (row - 1)));
     case Keys:
         return remap && cursor == row ? "key:Press Key" : names[settings.binding[row]];
     default:
@@ -304,6 +336,10 @@ void Adjust(int row, int direction)
         else if (row == 2)
         {
             settings.autoCollect ^= 1;
+        }
+        else if (row == 3)
+        {
+            settings.catchUp ^= 1;
         }
         break;
     case Controls:
@@ -341,15 +377,31 @@ void Adjust(int row, int direction)
         }
         break;
     case Audio:
-        if (row == 2)
+        if (row == 3)
+        {
+            settings.allowBoost ^= 1;
+            if (!settings.allowBoost)
+            {
+                settings.bgm = std::min<int>(settings.bgm, 10);
+                settings.sfx = std::min<int>(settings.sfx, 10);
+            }
+        }
+        else if (row == 2)
         {
             cfg.playSounds = !cfg.playSounds;
         }
-        else
+        else if (row < 2)
         {
             auto &volume = row ? settings.sfx : settings.bgm;
-            volume = std::clamp(volume + direction, 0, 10);
+            volume = std::clamp(volume + direction, 0, settings.allowBoost ? 20 : 10);
         }
+        break;
+    case Diagnostics:
+        if (row == 0)
+            settings.performanceLog ^= 1;
+        else
+            settings.logCategories[(row - 1) / 8] ^= 1u << ((row - 1) % 8);
+        ApplyDiagnostics();
         break;
     default:
         return;
@@ -364,7 +416,9 @@ void LoadSettings()
     {
         Settings stored;
         const size_t bytes = fread(&stored, 1, sizeof(stored), file);
-        if (bytes >= offsetof(Settings, autoCollect) && stored.autoCollect <= 1 && stored.bgm <= 10 && stored.sfx <= 10 &&
+        const int limit = stored.allowBoost ? 20 : 10;
+        if (bytes >= offsetof(Settings, autoCollect) && stored.autoCollect <= 1 && stored.allowBoost <= 1 &&
+            stored.catchUp <= 1 && stored.performanceLog <= 1 && stored.bgm <= limit && stored.sfx <= limit &&
             std::all_of(
                 std::begin(stored.binding), std::end(stored.binding),
                 [](u8 key) { return key < std::size(keys); }))
@@ -379,6 +433,7 @@ void LoadSettings()
         }
         fclose(file);
     }
+    ApplyDiagnostics();
 }
 void ReadButtons(u32 held, u32 down)
 {
@@ -496,6 +551,7 @@ void ResetTitle()
     previous = {};
     page = Main;
     transitionFrame = MenuFrames;
+    settingsFrame = 0;
     titleTicks = 0;
     logoFrame = 0;
     titleEntrance = MenuFrames;
@@ -599,6 +655,11 @@ void UpdateOptions(MainMenu &menu)
     }
     const int count = rows[page].size();
     menu.MoveCursorVertical(count);
+    if (count <= VisibleRows)
+        firstShown = 0;
+    else
+        firstShown = std::clamp(firstShown, std::max(0, int(menu.cursor) - VisibleRows + 1),
+                                std::min(int(menu.cursor), count - VisibleRows));
     const bool select = WAS_PRESSED_RAW(TH_BUTTON_SELECTMENU);
     const bool back = WAS_PRESSED_RAW(TH_BUTTON_RETURNMENU);
     int row = menu.cursor;
@@ -617,9 +678,9 @@ void UpdateOptions(MainMenu &menu)
                 Selection::Close();
                 AsciiManager::DeletedCallback(&g_AsciiManager);
                 if (AsciiManager::AddedCallback(&g_AsciiManager) != ZUN_SUCCESS ||
-                    !LoadTitleArt() || !LoadMenuArt() || !Selection::LoadArt() || !Records::ReloadArt())
+                    !LoadTitleArt() || !LoadMenuArt() || !Records::ReloadArt())
                 {
-                    Log("Failed to reload localized menu art");
+                    TouhouCtr::Log::Error("Failed to reload localized menu art");
                     g_Supervisor.curState = SUPERVISOR_STATE_EXIT_ERROR;
                     return;
                 }
@@ -649,6 +710,7 @@ void UpdateOptions(MainMenu &menu)
     {
         page = Page(Gameplay + row);
         menu.cursor = 0;
+        firstShown = 0;
     }
     else if (page == Content && row == 2 && select)
     {
@@ -656,6 +718,7 @@ void UpdateOptions(MainMenu &menu)
         g_Supervisor.cfg.lifeCount = 2;
         g_Supervisor.cfg.playSounds = 1;
         g_Supervisor.cfg.slowMode = 0;
+        ApplyDiagnostics();
         Save();
     }
     else if (page == Controls && row == 2 && select)
@@ -688,6 +751,7 @@ bool DrawMenu(MainMenu &menu)
     {
         logoFrame = 0;
         transitionFrame = MenuFrames;
+        settingsFrame = 0;
         current = {};
         titleEntrance = MenuFrames;
         return false;
@@ -705,10 +769,20 @@ bool DrawMenu(MainMenu &menu)
     if (current.page != page)
     {
         previous = current;
-        transitionFrame = 0;
+        if (previous.page == Main || page == Main)
+        {
+            transitionFrame = MenuFrames;
+        }
+        else
+        {
+            settingsFrame = PanelEntranceFrames;
+            transitionFrame = 0;
+        }
         titleEntrance = MenuFrames;
     }
-    current = {page, menu.cursor};
+    if (rows[page].size() <= VisibleRows)
+        firstShown = 0;
+    current = {page, menu.cursor, firstShown};
     locked = !g_GameManager.HasReachedMaxClearsAnyShotType();
     return true;
 }
@@ -720,32 +794,31 @@ static float TitleRowProgress(int frame, int index, int count)
     return 1 - (1 - t) * (1 - t) * (1 - t);
 }
 
-static void DrawPanel(Panel panel, int slide, unsigned opacity, int elapsed)
+static void DrawPanel(Panel panel, int slide, unsigned opacity, int elapsed, int panelY = 0)
 {
-    const auto [view, cursor] = panel;
+    const auto [view, cursor, first] = panel;
     // Same padded label coordinates as TH06's CtrPresentation.
-    const int count = rows[view].size();
+    const int count = std::min<int>(rows[view].size(), first + VisibleRows);
     const auto [start, spacing] = Layout(view);
     if (view != Main)
     {
-        Label(titles[view], 160 + slide, 6, false, false, 1, opacity);
+        Label(titles[view], 160 + slide, 6 + panelY, false, false, 1, opacity);
     }
-    for (int i = 0; i < count; ++i)
+    for (int i = first; i < count; ++i)
     {
         const bool disabled = view == Main && i == 1 && locked;
         const bool selected = cursor == i && !disabled;
         // TH07 title01.anm uses white faces at full and 8/15 alpha.
         unsigned alpha = selected ? opacity : opacity * 8 / 15;
         const int offset = selected && view != Main ? -2 : 0;
-        const int y = start + i * spacing + offset;
+        const int y = start + (i - first) * spacing + offset + panelY;
         const float t = view == Main ? TitleRowProgress(elapsed, i, count) : 1.f;
         const int rowX = slide - int(225 * (1 - t));
         alpha = unsigned(alpha * t);
         if (view == Main && selected)
         {
-            C2D_ImageTint tint;
-            C2D_AlphaImageTint(&tint, alpha / 255.f);
-            C2D_DrawImageAt(HudImage("title-swish"), rowX, y - 11, 0, &tint);
+            const TouhouCtr::Tint tint = TouhouCtr::Tint::Opacity(alpha / 255.f);
+            Ctr::ScreenBatch::Blit(HudImage("title-swish"), rowX, y - 11, tint);
         }
         const int x = view == Main ? 24 : 22;
         // TH06 draws at 315 - tile width - 5, including both 5px gutters.
@@ -775,6 +848,15 @@ static void DrawPanel(Panel panel, int slide, unsigned opacity, int elapsed)
             Label("%", right, y, selected, false, 2, alpha);
         }
     }
+    if (first > 0 || count < int(rows[view].size()))
+    {
+        const u32 color = TouhouCtr::Rgba(255, 255, 255, opacity);
+        const int last = start + (count - 1 - first) * spacing + panelY;
+        if (first > 0)
+            Ctr::ScreenBatch::Triangle(300 + slide, start - 4 + panelY, 308 + slide, start - 4 + panelY, 304 + slide, start - 10 + panelY, color);
+        if (count < int(rows[view].size()))
+            Ctr::ScreenBatch::Triangle(300 + slide, last + 22, 308 + slide, last + 22, 304 + slide, last + 28, color);
+    }
     if (view == Main)
         Bunbunmaru::DrawVersion(slide, opacity);
 }
@@ -788,7 +870,7 @@ float LogoDrop()
 
 void DrawTitleUnderlay(bool replay)
 {
-    C2D_DrawImageAt(HudImage("title-backdrop"), 0, 0, 0);
+    Ctr::ScreenBatch::Blit(HudImage("title-backdrop"), 0, 0);
     DrawTitleSnow();
     DrawPanel({Main, replay ? MENU_CURSOR_PREINPUT_REPLAY :
                       Records::IsMusic() ? MENU_CURSOR_PREINPUT_MUSICROOM : MENU_CURSOR_PREINPUT_RESULTS},
@@ -802,13 +884,10 @@ void PresentMenu()
         return;
     }
     visible = false;
-    const bool sliding = transitionFrame < MenuFrames;
-    const float t = float(transitionFrame) / MenuFrames;
-    const float progress = t * t * (3 - 2 * t);
     ++titleTicks;
     logoFrame = std::min(logoFrames, logoFrame + 1);
     titleEntrance = std::min(MenuFrames, titleEntrance + 1);
-    C2D_DrawImageAt(HudImage("title-backdrop"), 0, 0, 0);
+    Ctr::ScreenBatch::Blit(HudImage("title-backdrop"), 0, 0);
     DrawTitleSnow();
     if (current.page == Main && waitingForStart)
     {
@@ -816,15 +895,29 @@ void PresentMenu()
         Label("Press any button", 160, 112, false, false, 1, pulse);
         return;
     }
-    if (sliding)
+    if (SettingsTransition())
     {
+        const bool returning = current.page == Main;
+        if (returning)
+            settingsFrame = std::max(0, settingsFrame - PanelReturnStep);
+        const float titleAlpha = 1 - PanelBackdropOpacity(settingsFrame);
+        const auto motion = PanelMotion(settingsFrame, 5);
+        DrawPanel(returning ? current : previous, 0, unsigned(255 * titleAlpha), MenuFrames);
+        DrawPanel(returning ? previous : current, 0, unsigned(255 * motion.opacity), MenuFrames,
+                  int(20 * motion.remaining));
+        if (!returning)
+            ++settingsFrame;
+        return;
+    }
+    if (transitionFrame < MenuFrames)
+    {
+        const float t = float(transitionFrame) / MenuFrames;
+        const float progress = t * t * (3 - 2 * t);
         ++transitionFrame;
         const int distance = current.page < previous.page ? 320 : -320;
         const int slide = int(distance * progress);
         DrawPanel(previous, slide, unsigned(255 * (1 - progress)), MenuFrames);
-        // Keep the title in place under the outgoing settings page.
-        const int incoming = current.page == Main ? 0 : slide - distance;
-        DrawPanel(current, incoming, unsigned(255 * progress), MenuFrames);
+        DrawPanel(current, slide - distance, unsigned(255 * progress), MenuFrames);
         return;
     }
     DrawPanel(current, 0, 255, titleEntrance);

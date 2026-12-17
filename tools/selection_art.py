@@ -31,7 +31,7 @@ def label(root, text, size, width, color="white", latin=False):
     if text == "Liú Fēng" or (text.isascii() and text.strip("?")):
         latin = True
     path = root / ("georgia.ttf" if latin else "DFKoIn-W4.ttc")
-    if text in ("Primer", "Ordinary", "Barrier", "Miracle", "Liú Fēng", "Fantasy", "Regular", "Custom"):
+    if text in ("Primer", "Ordinary", "Barrier", "Miracle", "Liú Fēng", "Fantasy", "Journey", "Focus"):
         path = Path("C:/Windows/Fonts/MTCORSVA.TTF")
     font = ImageFont.truetype(str(path), size*SAMPLES, index=0 if latin else 2,
                               layout_engine=ImageFont.Layout.BASIC)
@@ -56,23 +56,6 @@ def label(root, text, size, width, color="white", latin=False):
     return result
 
 
-def centered_card(root, card, name, subtitle, width):
-    lines = [label(root, name, 27, width, "ice"), label(root, subtitle, 16, 180, latin=True)]
-    # Center the visible outlines, ignoring the offset shadow and transparent padding.
-    bounds = [line.getchannel("A").point(lambda a: 255 if a >= 192 else 0).getbbox() for line in lines]
-    gap = 1
-    y = (card.height - sum(b - t for _, t, _, b in bounds) - gap) // 2
-    ink = Image.new("RGBA", card.size)
-    for line, (left, top, right, bottom) in zip(lines, bounds):
-        ink.alpha_composite(line, ((card.width - left - right) // 2, y - top))
-        y += bottom - top + gap
-    glow = Image.new("RGBA", card.size, "#9de3ff")
-    glow.putalpha(ink.getchannel("A").filter(ImageFilter.GaussianBlur(3)))
-    card.alpha_composite(glow)
-    card.alpha_composite(ink)
-    return card
-
-
 def difficulty_art(root, stroke, i, jp, en, description, practice=False):
     header = Image.new("RGBA", (254, 68))
     header.alpha_composite(label(root, jp, 40, 168 if len(jp) > 2 else 102, "ice"), (0, 0))
@@ -81,13 +64,13 @@ def difficulty_art(root, stroke, i, jp, en, description, practice=False):
     yield label(root, description, 19, 376)
     y = min(i, 4)*96
     card = stroke.crop((0, y, 249, y+93)).resize((224, 47), FILTER)
-    if practice or i >= 4:
-        card = ImageOps.expand(card, border=(0, 10), fill=0)
-        yield centered_card(root, card, jp, en, 135).crop((0, 0, 224, 61))
-        return
+    # Keep the two-choice menus centered with the same subtitle offset as the level list.
+    name = label(root, jp, 27, 135 if len(jp) > 2 else 76, "ice")
+    subtitle = label(root, en, 16, 176, latin=True)
+    left = (card.width - max(name.width, 24 + subtitle.width)) // 2 if practice or i >= 4 else 16
     text = Image.new("RGBA", card.size)
-    text.alpha_composite(label(root, jp, 27, 135 if len(jp) > 2 else 76, "ice"), (16, 0))
-    text.alpha_composite(label(root, en, 16, 176, latin=True), (40, 20))
+    text.alpha_composite(name, (left, 0))
+    text.alpha_composite(subtitle, (left + 24, 20))
     # Blur into transparent gutters, not against the edge of the row.
     card = ImageOps.expand(card, border=(0, 10), fill=0)
     text = ImageOps.expand(text, border=(0, 10), fill=0)
@@ -209,29 +192,20 @@ def practice_art(root, english=False):
     for digit in "0123456789/":
         tiles[digit] = label(root, digit, 18, 28, latin=True)
 
-    def bilingual(jp, en, size, width):
-        tile = Image.new("RGBA", (width, 72))
-        tile.alpha_composite(label(root, jp, size, width - 14, "ice"), (0, 0))
-        tile.alpha_composite(label(root, en, round(size * .63), width - 36, latin=True),
-                             (32, round(size * .77)))
-        return tile.crop(tile.getbbox())
-
     tiles["prompt"] = selection_prompt(root, "練習方法を選択すること", "Choose Practice.")
     for i, shot in enumerate(("霊符", "夢符", "魔符", "恋符", "幻符", "時符")):
         color = "red" if i % 2 else "ice"
         tiles[f"shot{i}"] = label(root, f"{shot}  {'AB'[i % 2]}", 20, 122, color)
     stroke = Image.open(root / "title-preview/difficulty-textless.png").convert("RGBA")
     for i, (jp, en, description) in enumerate((
-        ("通常練習", "Regular Practice", "ステージを通して練習する方向けです"),
-        ("カスタム練習", "Custom Practice", "苦手な場面を練習する方向けです"),
+        ("旅路", "Regular Practice", "ステージを通して練習する方向けです"),
+        ("集中", "Custom Practice", "苦手な場面を練習する方向けです"),
     )):
-        tiles[f"title{i}"] = bilingual(jp, en, 35, 276)
-        tiles[f"desc{i}"] = label(root, description, 19, 376)
+        title, desc, card = difficulty_art(root, stroke, i, jp, en, description, practice=True)
+        tiles[f"title{i}"] = title
+        tiles[f"desc{i}"] = desc
+        tiles[f"mode{i}"] = card
         tiles[f"note{i}"] = label(root, "（スコア記録なし）" if i else "（スコア記録あり）", 16, 192)
-        card = stroke.crop((0, 96*i, 249, 96*i + 93)).resize((224, 47), FILTER)
-        card = ImageOps.expand(card, border=(0, 10), fill=0)
-        tiles[f"mode{i}"] = centered_card(root, card, jp, en, 174)
-
     masked = difficulty_art(root, stroke, 4, "？？", "????????", "????????")
     for key, tile in zip(("lockedTitle", "lockedDesc", "lockedCard"), masked, strict=True):
         grey = ImageOps.grayscale(tile).convert("RGBA")

@@ -76,6 +76,8 @@ Report problems in [Issues](https://github.com/ItsPoofy/th07-3ds/issues). Includ
 
 ## Building from source
 
+Touhou 7 uses [Prismriver](https://github.com/ItsPoofy/Prismriver), the 3DS game engine shared with Touhou 6, for bullet updates, stage rendering, menus and HUDs.
+
 See the [build instructions](docs/build.md) for the 3DSX.
 
 ## Credits

@@ -780,57 +780,45 @@ void Player::StartFireBulletTimer()
     }
 }
 
-i32 Player::CalcDamageToEnemy(ZunVec3 *center, ZunVec3 *size, i32 *param_3)
+void Player::DamageSources::Prepare(Player &player)
 {
-    ZunVec3 bulletTopLeft;
-    i32 damage;
-    ZunVec3 enemyTopLeft;
-    ZunVec3 bulletBottomRight;
-    ZunVec3 enemyBottomRight;
-    i32 i;
-    PlayerBullet *bullet;
+    for (auto &bullet : player.bullets)
+    {
+        if (!CanDamage(bullet))
+            continue;
+        shots[shotCount++] = {Bounds::From(bullet.pos, bullet.hitboxSize), &bullet};
+    }
+    prepared = true;
+    if (!player.bombDamagePending)
+        return;
+    for (i32 i = 0; i < ARRAY_SIZE_SIGNED(player.bombDamageBoxes); ++i)
+    {
+        const auto &box = player.bombDamageBoxes[i];
+        if (box.size.x > 0.0f)
+            regions[regionCount++] = {Bounds::From(box.pos, box.size), i};
+    }
+}
 
-    damage = 0;
+i32 Player::CalcDamageToEnemy(ZunVec3 *center, ZunVec3 *size, i32 *bombHit, DamageSources *sources)
+{
     if (!this->invulnerabilityTimer.HasTicked())
-    {
         return 0;
-    }
 
-    enemyTopLeft.x = center->x - size->x * 0.5f;
-    enemyTopLeft.y = center->y - size->y * 0.5f;
-    enemyBottomRight.x = center->x + size->x * 0.5f;
-    enemyBottomRight.y = center->y + size->y * 0.5f;
-
-    bullet = this->bullets;
-    if (param_3)
-    {
-        *param_3 = 0;
-    }
-    for (i = 0; i < ARRAY_SIZE_SIGNED(this->bullets); i++, bullet++)
-    {
-        if (bullet->bulletState == 0 || (bullet->bulletState != 1 && bullet->bulletState2 != 3))
-        {
-            continue;
-        }
-
-        SetVecCorners(&bulletTopLeft, &bulletBottomRight, &bullet->pos, &bullet->hitboxSize);
-
-        if (bulletTopLeft.y > enemyBottomRight.y || bulletTopLeft.x > enemyBottomRight.x ||
-            bulletBottomRight.y < enemyTopLeft.y || bulletBottomRight.x < enemyTopLeft.x)
-        {
-            continue;
-        }
-
+    const auto enemy = DamageSources::Bounds::From(*center, *size);
+    i32 damage = 0;
+    if (bombHit)
+        *bombHit = 0;
+    auto hitShot = [&](PlayerBullet *bullet) {
         if (bullet->bulletState2 == 4 || bullet->bulletState2 == 5)
         {
             if (bullet->timer.current % 2 != 0)
             {
-                continue;
+                return;
             }
         }
         if (bullet->hitCallback && bullet->hitCallback(this, bullet, center))
         {
-            continue;
+            return;
         }
 
         if (!this->bombInfo.isInUse)
@@ -856,23 +844,8 @@ i32 Player::CalcDamageToEnemy(ZunVec3 *center, ZunVec3 *size, i32 *param_3)
                 bullet->velocity.y /= 8.0f;
             }
         }
-    }
-    for (i = 0; i < ARRAY_SIZE_SIGNED(this->bombDamageBoxes); i++)
-    {
-        if (this->bombDamageBoxes[i].size.x <= 0.0f)
-        {
-            continue;
-        }
-
-        bulletTopLeft = this->bombDamageBoxes[i].pos - this->bombDamageBoxes[i].size / 2.0f;
-        bulletBottomRight = this->bombDamageBoxes[i].pos + this->bombDamageBoxes[i].size / 2.0f;
-
-        if (bulletTopLeft.x > enemyBottomRight.x || bulletBottomRight.x < enemyTopLeft.x ||
-            bulletTopLeft.y > enemyBottomRight.y || bulletBottomRight.y < enemyTopLeft.y)
-        {
-            continue;
-        }
-
+    };
+    auto hitRegion = [&](i32 i) {
         damage += this->bombDamageBoxes[i].lifetime;
         this->bombDamageBoxes[i].damage += this->bombDamageBoxes[i].lifetime;
         this->bombParticleTime++;
@@ -887,10 +860,49 @@ i32 Player::CalcDamageToEnemy(ZunVec3 *center, ZunVec3 *size, i32 *param_3)
                 g_EffectManager.SpawnEffect(5, center, 1, 0xffffffff);
             }
         }
-        if (this->bombInfo.isInUse && param_3)
+        if (this->bombInfo.isInUse && bombHit)
         {
-            *param_3 = 1;
+            *bombHit = 1;
         }
+    };
+
+    using Bounds = DamageSources::Bounds;
+    if (!sources)
+    {
+        for (auto &bullet : bullets)
+            if (DamageSources::CanDamage(bullet) && Bounds::From(bullet.pos, bullet.hitboxSize).Intersects(enemy))
+                hitShot(&bullet);
+        if (!bombDamagePending)
+            return damage;
+        for (i32 i = 0; i < ARRAY_SIZE_SIGNED(bombDamageBoxes); ++i)
+        {
+            const auto &box = bombDamageBoxes[i];
+            if (box.size.x > 0.0f && Bounds::From(box.pos, box.size).Intersects(enemy))
+                hitRegion(i);
+        }
+        return damage;
+    }
+
+    if (!sources->prepared)
+        sources->Prepare(*this);
+    for (i32 i = 0; i < sources->shotCount; ++i)
+    {
+        auto &shot = sources->shots[i];
+        PlayerBullet *bullet = shot.bullet;
+        if (!bullet || !shot.bounds.Intersects(enemy))
+            continue;
+        hitShot(bullet);
+        // Missiles expand on impact and can hit another target in this same tick.
+        if (bullet->bulletState2 == 3)
+            shot.bounds = Bounds::From(bullet->pos, bullet->hitboxSize);
+        else if (bullet->bulletState != 1)
+            shot.bullet = nullptr;
+    }
+    for (i32 i = 0; i < sources->regionCount; ++i)
+    {
+        const auto &region = sources->regions[i];
+        if (region.bounds.Intersects(enemy))
+            hitRegion(region.index);
     }
     return damage;
 }
@@ -925,6 +937,22 @@ void Player::RebuildBombBoxCache()
             c->itemType = bomb->itemType;
         }
     }
+
+    useBombBands = numActiveBombClearBoxes >= 12;
+    if (useBombBands)
+    {
+        bombBands.Clear();
+        for (int i = 0; i < numActiveBombClearBoxes; ++i)
+        {
+            const auto &box = activeBombClearBoxesCache[i];
+            if (box.isBox || box.radiusSq > 64.f * 64.f)
+            {
+                useBombBands = false;
+                break;
+            }
+            bombBands.Add(i, box.cy, box.radiusSq);
+        }
+    }
 }
 
 i32 Player::CalcBombCollision(ZunVec3 *center, ZunVec3 *size)
@@ -936,6 +964,23 @@ i32 Player::CalcBombCollision(ZunVec3 *center, ZunVec3 *size)
 
     if (this->numActiveBombClearBoxes == 0)
     {
+        return 0;
+    }
+
+    if (useBombBands)
+    {
+        const auto &row = bombBands.At(center->y);
+        for (unsigned i = 0; i < row.count; ++i)
+        {
+            const auto &c = activeBombClearBoxesCache[row.indices[i]];
+            const float dx = center->x - c.cx;
+            const float dy = center->y - c.cy;
+            if (dx * dx + dy * dy < c.radiusSq)
+            {
+                itemType = c.itemType;
+                return 2;
+            }
+        }
         return 0;
     }
 
@@ -969,7 +1014,6 @@ i32 Player::CalcBombCollision(ZunVec3 *center, ZunVec3 *size)
             }
         }
     }
-
     return 0;
 }
 
@@ -1772,9 +1816,12 @@ void Player::UpdateBombProjectiles()
     BombClearBox *bomb;
     i32 i;
 
-    for (i = 0; i < ARRAY_SIZE_SIGNED(this->bombDamageBoxes); i++)
+    // The final bomb callback can still deal damage after clearing isInUse.
+    if (bombDamagePending)
     {
-        this->bombDamageBoxes[i].size.x = 0.0f;
+        for (auto &box : bombDamageBoxes)
+            box.size.x = 0.0f;
+        bombDamagePending = false;
     }
     bomb = this->bombClearBoxes;
     for (i = 0; i < ARRAY_SIZE_SIGNED(this->bombClearBoxes); i++, bomb++)
@@ -1821,10 +1868,12 @@ void Player::UpdateBorderAndBombState()
             }
             if (!this->bombInfo.isFocus)
             {
+                bombDamagePending = true;
                 this->bombInfo.bombCalc(this);
             }
             else
             {
+                bombDamagePending = true;
                 this->bombInfo.bombFocusCalc(this);
             }
         }
@@ -1855,10 +1904,12 @@ void Player::UpdateBorderAndBombState()
                 this->bombInfo.bombDuration = 999;
                 if (!this->bombInfo.isFocus)
                 {
+                    bombDamagePending = true;
                     this->bombInfo.bombCalc(this);
                 }
                 else
                 {
+                    bombDamagePending = true;
                     this->bombInfo.bombFocusCalc(this);
                 }
                 g_EnemyManager.spellcardInfo.captureScore = 0;
@@ -2034,7 +2085,7 @@ void Player::UpdateState()
         {
             if (this->effect)
             {
-                this->effect->inUseFlag = 0;
+                g_EffectManager.ReleaseEffect(this->effect);
                 this->effect = NULL;
             }
             this->playerState = PLAYER_STATE_ALIVE;
@@ -2133,7 +2184,7 @@ void Player::BreakBorderNaturally()
     this->borderState = BORDER_NONE;
     if (this->borderEffect)
     {
-        this->borderEffect->inUseFlag = 0;
+        g_EffectManager.ReleaseEffect(this->borderEffect);
         this->borderEffect = NULL;
     }
 }
@@ -2218,16 +2269,16 @@ void Player::ActivateBorder()
         this->playerState = PLAYER_STATE_BORDER;
         if (this->borderEffect)
         {
-            this->borderEffect->inUseFlag = 0;
+            g_EffectManager.ReleaseEffect(this->borderEffect);
         }
         if (this->effect)
         {
-            this->effect->inUseFlag = 0;
+            g_EffectManager.ReleaseEffect(this->effect);
             this->effect = NULL;
         }
         spawnedEffect = g_EffectManager.SpawnSpecialEffect(28, &this->pos, 4, 1, 0xffffffff);
         spawnedEffect->vm.interpStartTimes[4] = 0;
-        spawnedEffect->vm.interpEndTimes[4] = this->invulnerabilityTimer.GetCurrent();
+        spawnedEffect->vm.SetInterpolationEnd(4, this->invulnerabilityTimer.GetCurrent());
         spawnedEffect->vm.easeModes[4] = 0;
         spawnedEffect->vm.scaleInterpInitial.y = 1.0f;
         spawnedEffect->vm.scaleInterpInitial.x = 1.0f;
@@ -2252,19 +2303,19 @@ void Player::BreakBorder()
 
     if (this->borderEffect)
     {
-        this->borderEffect->inUseFlag = 0;
+        g_EffectManager.ReleaseEffect(this->borderEffect);
         this->borderEffect = NULL;
     }
     effect = g_EffectManager.SpawnSpecialEffect(28, &this->pos, 4, 1, 0xffffffff);
     effect->vm.interpStartTimes[4] = 0;
-    effect->vm.interpEndTimes[4] = 30;
+    effect->vm.SetInterpolationEnd(4, 30);
     effect->vm.easeModes[4] = 0;
     effect->vm.scaleInterpInitial.x = 1.0f / 16.0f;
     effect->vm.scaleInterpInitial.y = 1.0f / 16.0f;
     effect->vm.scaleInterpFinal.x = 1.3f;
     effect->vm.scaleInterpFinal.y = 1.3f;
     effect->vm.interpStartTimes[2] = 0;
-    effect->vm.interpEndTimes[2] = 30;
+    effect->vm.SetInterpolationEnd(2, 30);
     effect->vm.easeModes[2] = 1;
     effect->vm.colorInterpInitialColor.bytes.a = effect->vm.color.bytes.a;
     effect->vm.colorInterpFinalColor.bytes.a = 0;
@@ -2488,6 +2539,7 @@ ZunResult Player::AddedCallback(Player *arg)
     arg->prevOptionsPosition[0] = arg->optionsPosition[0];
     arg->prevOptionsPosition[1] = arg->optionsPosition[1];
 
+    arg->bombDamagePending = false;
     for (i = 0; i < 112; i++)
     {
         arg->bombDamageBoxes[i].size.x = 0.0f;

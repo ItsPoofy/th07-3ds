@@ -863,7 +863,7 @@ void PauseMenu::OnDraw()
             menuBg.zWriteDisable = 1;
             g_AnmManager->DrawNoRotation(&menuBg);
         }
-        // Top layouts share the original capture and tint. Citro2D places the
+        // Top layouts share the original capture and tint. Prismriver places the
         // glyphs on their respective screens after the playfield is composed.
         if (Ctr::settings.mode != Ctr::Original)
             return;
@@ -1101,7 +1101,7 @@ void RetryMenu::OnDraw()
         {
             g_AnmManager->DrawNoRotation(&this->menuBackground);
         }
-        // Top layouts share the original capture and tint. Citro2D places the
+        // Top layouts share the original capture and tint. Prismriver places the
         // glyphs on their respective screens after the playfield is composed.
         if (Ctr::settings.mode != Ctr::Original)
             return;
@@ -1126,7 +1126,6 @@ void AsciiManager::DrawPopups()
     bool hasNonZeroDigit;
     i32 xInc;
     i32 cherry;
-    u8 *digits;
     i32 i;
     i32 j;
     f32 dx;
@@ -1152,7 +1151,6 @@ void AsciiManager::DrawPopups()
         this->largeTextVm.pos.x = drawPos.x - (f32)(popup->characterCount << 2);
         this->largeTextVm.pos.y = drawPos.y;
         this->largeTextVm.color.color = popup->color;
-        this->largeTextVm.prevColor = this->largeTextVm.color;
 
         dx = g_Player.pos.x - popup->pos.x;
         dy = g_Player.pos.y - popup->pos.y;
@@ -1174,31 +1172,10 @@ void AsciiManager::DrawPopups()
             }
         }
 
-        digits = &popup->digits[popup->characterCount - 1];
-
-        for (j = popup->characterCount; j > 0; j--)
-        {
-            if (popup->timer < 52 || *digits == 10)
-            {
-                this->largeTextVm.sprite = &g_AnmManager->sprites[*digits];
-                this->largeTextVm.color.bytes.a = alpha;
-            }
-            else if (popup->timer < 56)
-            {
-                this->largeTextVm.sprite = &g_AnmManager->sprites[*digits + 11];
-                this->largeTextVm.color.bytes.a = alpha;
-            }
-            else
-            {
-                this->largeTextVm.sprite = &g_AnmManager->sprites[*digits + 21];
-                this->largeTextVm.color.bytes.a = alpha;
-            }
-            this->largeTextVm.prevColor = this->largeTextVm.color;
-
-            g_AnmManager->DrawNoRotation(&this->largeTextVm);
-            this->largeTextVm.pos.x += 8.0f;
-            digits--;
-        }
+        const unsigned bank = popup->timer < 52 ? 0 : (popup->timer < 56 ? 11 : 21);
+        largeTextVm.color.bytes.a = alpha;
+        largeTextVm.prevColor = largeTextVm.color;
+        g_AnmManager->DrawScoreDigits(largeTextVm, popup->digits, popup->characterCount, bank);
     }
 
     const bool coveredByDialogue = Ctr::settings.mode == Ctr::TopOnly && Ctr::Hud::DialogueOpacity() > 0;
@@ -1238,12 +1215,12 @@ void AsciiManager::DrawPopups()
             }
         }
 
-        // ZUN bug: When Cherry exceeds 1 million, it'll result in overflowing
-        // the display, causing it to no longer display correctly. Strangely,
-        // ZUN actually did fix this bug for displaying CherryMax, and he
-        // totally could have just done the same thing for Cherry, but he
-        // didn't. Weird...
-        for (i = 0; i < 6; i++, divisor /= 10)
+        if (cherry >= 1000000)
+        {
+            divisor = 1000000;
+            this->cherryDigit.pos.x -= 7.0f;
+        }
+        for (; divisor > 0; divisor /= 10)
         {
             j = cherry / divisor;
             cherry %= divisor;

@@ -1,9 +1,8 @@
 #pragma once
 #include "inttypes.hpp"
-#include <citro2d.h>
+#include <touhou_ctr/ScreenTypes.hpp>
 namespace Ctr
 {
-void Log(const char *message);
 bool LoadMenuArt();
 bool Initialize(const char *launchPath);
 bool Poll();
@@ -11,6 +10,7 @@ bool FadePendingScene();
 bool FirstSceneFrame();
 void BeginMenuFade();
 void BeginTitleFade();
+bool TitleFlashPending();
 void DrawCursor(float x, float y, float angle, float alpha);
 u16 Buttons();
 bool InitDisplay();
