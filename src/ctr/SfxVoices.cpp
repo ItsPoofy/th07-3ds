@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "Diagnostics.hpp"
 
 namespace
 {
@@ -22,15 +23,11 @@ struct Slot
 {
     ndspWaveBuf wave{};
     int16_t *data = nullptr;
-    int peak = 0;
 };
 std::vector<Sample> samples;
 Slot slots[Slots];
 void *output = nullptr;
 unsigned nextSlot = 0;
-float outputGain = 1.f;
-float musicGain = 0.f;
-int queuedPeak = 0;
 std::atomic_bool active = false;
 // ARM11 has native 32-bit atomics. TH07's 38 IDs span two words.
 std::atomic<u32> requests[2]{};
@@ -64,7 +61,7 @@ bool CtrSfx::Initialize(int level)
         return false;
     for (auto &word : requests)
         word = 0;
-    volume = level;
+    volume = -1;
     nextSlot = 0;
     LightEvent_Init(&audioEvent, RESET_ONESHOT);
     LightLock_Init(&effectLock);
@@ -79,12 +76,7 @@ bool CtrSfx::Initialize(int level)
     ndspChnSetFormat(Channel, NDSP_FORMAT_STEREO_PCM16);
     ndspChnSetRate(Channel, CtrSfxMixer::SampleRate);
     ndspChnSetInterp(Channel, NDSP_INTERP_POLYPHASE);
-    float mix[12]{};
-    mix[0] = mix[1] = 1;
-    queuedPeak = 0;
-    outputGain = CtrSfxMixer::OutputGain(musicGain, 0);
-    ndspSetMasterVol(outputGain);
-    ndspChnSetMix(Channel, mix);
+    SetVolume(level);
     active.store(true, std::memory_order_release);
     // Mix outside NDSP's 4 KiB callback stack at a higher priority than gameplay.
     worker = threadCreate(MixThread, nullptr, 32 * 1024, 0x19, -1, false);
@@ -186,6 +178,12 @@ void CtrSfx::Request(int id)
 }
 void CtrSfx::SetVolume(int level)
 {
+    if (volume.load(std::memory_order_relaxed) == level)
+        return;
+    // Apply boost after the PCM limiter so 200% doubles the 100% signal.
+    float mix[12]{};
+    mix[0] = mix[1] = CtrSfxMixer::ChannelGain * std::max(level, 100) / 100.f;
+    ndspChnSetMix(Channel, mix);
     volume.store(level, std::memory_order_relaxed);
 }
 void CtrSfx::OnAudioFrame()
@@ -195,53 +193,16 @@ void CtrSfx::OnAudioFrame()
 }
 namespace
 {
-void UpdateOutputGain(int peak)
-{
-    queuedPeak = peak;
-    // Apply the reduction before submitting the next buffer. Recover over
-    // several buffers so rapid shots do not toggle the gain on every hit.
-    const float target = CtrSfxMixer::OutputGain(musicGain, peak);
-    const float gain = std::min(target, outputGain + 0.025f);
-    if (gain != outputGain)
-    {
-        outputGain = gain;
-        ndspSetMasterVol(gain);
-    }
-}
-
-} // namespace
-
-void CtrSfx::SetMusicGain(float gain)
-{
-    if (!active.load(std::memory_order_acquire))
-        return;
-
-    LightLock_Lock(&effectLock);
-    musicGain = gain;
-    // A track can start while a loud effect is already playing.
-    const float target = CtrSfxMixer::OutputGain(gain, queuedPeak);
-    if (target < outputGain)
-    {
-        outputGain = target;
-        ndspSetMasterVol(target);
-    }
-    LightLock_Unlock(&effectLock);
-}
-
-namespace
-{
 void Pump()
 {
     if (!active.load(std::memory_order_acquire))
         return;
     unsigned queued = 0;
-    int peak = 0;
     for (const auto &slot : slots)
     {
         if (slot.wave.status == NDSP_WBUF_QUEUED || slot.wave.status == NDSP_WBUF_PLAYING)
         {
             ++queued;
-            peak = std::max(peak, slot.peak);
         }
     }
     if (queued >= QueuedBuffers)
@@ -256,12 +217,11 @@ void Pump()
         auto &slot = slots[nextSlot];
         if (slot.wave.status == NDSP_WBUF_QUEUED || slot.wave.status == NDSP_WBUF_PLAYING)
             break;
-        CtrSfxMixer::Render(slot.data, Frames, volume.load(std::memory_order_relaxed));
-        slot.peak = 0;
-        for (unsigned i = 0; i < Frames * 2; ++i)
-            slot.peak = std::max(slot.peak, std::abs(int(slot.data[i])));
-        peak = std::max(peak, slot.peak);
-        UpdateOutputGain(peak);
+        {
+            // The mixer thread preempts the game on its core.
+            TouhouCtr::Profiler::SectionScope timing(Ctr::Diagnostics::Section::SfxMix);
+            CtrSfxMixer::Render(slot.data, Frames, std::min(volume.load(std::memory_order_relaxed), 100));
+        }
         DSP_FlushDataCache(slot.data, BufferBytes);
         slot.wave = {};
         slot.wave.data_pcm16 = slot.data;

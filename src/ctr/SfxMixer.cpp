@@ -185,7 +185,12 @@ void CtrSfxMixer::Render(int16_t *stereo, unsigned frames, int volume)
                 playingMask &= ~(uint64_t{1} << id);
         }
 
-        for (unsigned sample = 0; sample < count * 2; ++sample)
-            output[sample] = LimitPeak(mixed[sample] * volume / 100);
+        // The ARM11 has no divide instruction. Full volume needs no scaling.
+        if (volume == 100)
+            for (unsigned sample = 0; sample < count * 2; ++sample)
+                output[sample] = LimitPeak(mixed[sample]);
+        else
+            for (unsigned sample = 0; sample < count * 2; ++sample)
+                output[sample] = LimitPeak(mixed[sample] * volume / 100);
     }
 }

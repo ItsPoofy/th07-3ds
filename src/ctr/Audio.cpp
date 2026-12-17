@@ -1,5 +1,5 @@
-#include <touhou_ctr/Log.hpp>
 #include "AssetRoot.hpp"
+#include "Diagnostics.hpp"
 #include "AudioAssetFormat.hpp"
 #include <vector>
 #include <string>
@@ -65,8 +65,7 @@ float PcGain(int hundredthsDb)
 
 void MusicVolume(int hundredthsDb = 0)
 {
-    const float gain = PcGain(hundredthsDb) * (Ctr::settings.bgm / 10.f);
-    CtrSfx::SetMusicGain(gain);
+    const float gain = CtrSfxMixer::ChannelGain * PcGain(hundredthsDb) * (Ctr::settings.bgm / 10.f);
     float left[12] = {gain, 0}, right[12] = {0, gain};
     ndspChnSetMix(0, left);
     ndspChnSetMix(1, right);
@@ -123,10 +122,10 @@ ZunResult SoundPlayer::InitializeSound()
 {
     if (R_FAILED(ndspInit()))
     {
-        TouhouCtr::Log::Audio("%s", "DSP unavailable");
+        TouhouCtr::Log::Error("DSP unavailable");
         return ZUN_ERROR;
     }
-    TouhouCtr::Log::Audio("%s", "DSP ready");
+    TouhouCtr::Log::Audio("DSP ready");
     ready = true;
     ndspSetOutputMode(NDSP_OUTPUT_STEREO);
     // The default cubic curve also changes loud solo music.
@@ -135,7 +134,7 @@ ZunResult SoundPlayer::InitializeSound()
     triggered = 0;
     if (!CtrSfx::Initialize(Ctr::settings.sfx * 10))
     {
-        TouhouCtr::Log::Audio("%s", "PCM16 mixer unavailable");
+        TouhouCtr::Log::Error("PCM16 mixer unavailable");
         Release();
         return ZUN_ERROR;
     }
@@ -194,7 +193,6 @@ static void ClearStream()
         ndspChnSetPaused(1, true);
         ndspChnWaveBufClear(0);
         ndspChnWaveBufClear(1);
-        CtrSfx::SetMusicGain(0);
         clearedAt = ndspGetFrameCount();
     }
     for (auto &slot : stream)
@@ -216,9 +214,10 @@ static bool StartStream(unsigned index, bool paused)
     nextSlot = 0;
     lastPosition = starts[index];
     // Wait for the DSP to retire the old queue before reusing the same buffers.
+    const auto waitStart = SDL_GetTicks();
     while (u32(ndspGetFrameCount() - clearedAt) < 2)
     {
-        if (aptShouldClose())
+        if (aptShouldClose() || SDL_GetTicks() - waitStart >= 1000)
             return false;
         SDL_Delay(1);
     }
@@ -240,7 +239,7 @@ static bool StartStream(unsigned index, bool paused)
     LightEvent_Init(&stopMusic, RESET_STICKY);
     musicWorker = threadCreate(StreamMusic, nullptr, 32 * 1024, 0x30, -1, false);
     if (!musicWorker)
-        TouhouCtr::Log::Audio("%s", "Music worker unavailable, using synchronous refills");
+        TouhouCtr::Log::Error("Music worker unavailable, using synchronous refills");
     return true;
 }
 bool SoundPlayer::MusicPosition(float &seconds, float &duration)
@@ -303,7 +302,7 @@ static bool ReadTrack(const ThBgmFormat &fmt)
 ZunResult SoundPlayer::LoadBGM(i32 index)
 {
     StopBGM();
-    if (!ready || index < 0 || index >= trackCount)
+    if (!ready || aptShouldClose() || index < 0 || index >= trackCount)
         return ZUN_ERROR;
     auto &fmt = bgmFmtData[index];
     const auto path = AudioPath(fmt.name, ".ndsp");
@@ -311,16 +310,11 @@ ZunResult SoundPlayer::LoadBGM(i32 index)
     if (!ReadTrack(fmt) || !StartStream(0, false))
     {
         StopBGM();
-        TouhouCtr::Log::Audio("%s", "Failed to start DSP-ADPCM stream");
+        TouhouCtr::Log::Error("Failed to start DSP-ADPCM stream");
         return ZUN_ERROR;
     }
     curBgmIdx = index;
-    static bool logged = false;
-    if (!logged)
-    {
-        TouhouCtr::Log::Audio("%s", path.c_str());
-        logged = true;
-    }
+    TouhouCtr::Log::Audio("music %d: %s", int(index), path.c_str());
     return ZUN_SUCCESS;
 }
 void SoundPlayer::FadeOut(float duration)
@@ -379,11 +373,11 @@ ZunResult SoundPlayer::InitSoundBuffers()
         const auto *path = g_SFXList[SOUND_BUFFER_IDX_VOL[id].bufferIdx];
         if (LoadSound(id, path) != ZUN_SUCCESS)
         {
-            TouhouCtr::Log::Audio("%s", path);
+            TouhouCtr::Log::Error("failed to load sound effect %u: %s", id, path);
             return ZUN_ERROR;
         }
     }
-    TouhouCtr::Log::Audio("%s", "38-voice PCM16 mixer ready");
+    TouhouCtr::Log::Audio("38-voice PCM16 mixer ready");
     return ZUN_SUCCESS;
 }
 void SoundPlayer::PlaySoundByIdx(i32 id, u32)

@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('build', type=Path)
 parser.add_argument('--makerom', default='makerom')
 parser.add_argument('--bannertool', default='bannertool')
+parser.add_argument('--banner-audio', type=Path, help='Stereo WAV for the HOME Menu')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 build = args.build.resolve()
@@ -18,12 +19,18 @@ port = json.loads((root/'updates.json').read_text())
 major, minor, patch = map(int, port['version'].split('.'))
 version = major << 10 | minor << 4 | patch
 with tempfile.TemporaryDirectory(prefix='th07-banner-') as temporary:
-    silence = Path(temporary)/'silence.wav'
-    with wave.open(str(silence), 'wb') as wav:
-        wav.setparams((1, 2, 32000, 3200, 'NONE', 'not compressed'))
-        wav.writeframes(bytes(6400))
+    audio = args.banner_audio
+    if audio is None:
+        # Allow asset-free builds without a private soundtrack.
+        audio = Path(temporary)/'silence.wav'
+        with wave.open(str(audio), 'wb') as wav:
+            wav.setparams((2, 2, 32000, 3200, 'NONE', 'not compressed'))
+            wav.writeframes(bytes(12800))
+    with wave.open(str(audio), 'rb') as wav:
+        if wav.getnchannels() != 2 or wav.getsampwidth() != 2 or not 0 < wav.getnframes() <= 3 * wav.getframerate():
+            raise ValueError('Expected up to three seconds of stereo PCM16 banner audio.')
     subprocess.run([args.bannertool, 'makebanner', '-i', str(root/'packaging/banner.png'),
-                    '-a', str(silence), '-o', str(build/'th07.bnr')], check=True)
+                    '-a', str(audio), '-o', str(build/'th07.bnr')], check=True)
 subprocess.run([args.makerom, '-f', 'cia', '-o', str(build/'th07.cia'), '-rsf', str(root/'packaging/th07.rsf'),
                 '-target', 't', '-elf', str(build/'th07.elf'), '-icon', str(build/'th07.smdh'),
                 '-banner', str(build/'th07.bnr'), '-desc', 'app:4', '-ver', str(version)], check=True)
