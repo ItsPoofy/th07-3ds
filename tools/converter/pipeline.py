@@ -9,6 +9,7 @@ import shutil
 import struct
 import tempfile
 
+from converter.player_art import modern_player
 from archive import Archive
 from convert_3ds import convert as pack, tile_images
 
@@ -20,26 +21,10 @@ def variants(archive, dest, resources):
     for index, name in enumerate(CHARACTERS):
         filename = f"player{index:02}.anm"
         data = bytearray(archive.read(filename))
-        offset = struct.unpack_from("<I", data, 48)[0]
-        if struct.unpack_from("<4s2xHHH", data, offset) != (b"THTX", 5, 256, 256):
-            raise ValueError(f"Unexpected player sheet in {filename}")
-        frames = (resources / (name + ".rgba4")).read_bytes()
-        if len(frames) != 11 * 32 * 48 * 2:
-            raise ValueError(f"Invalid sprite data for {name}")
         for style in ("old", "new"):
             folder = dest / "variants" / f"{name}-{style}" / "textures"
-            folder.mkdir(parents=True)
-            if style == "new":
-                # Only replace the four idle and seven banking frames.
-                # TH07's movement scripts mirror the bank for the other direction.
-                for frame in range(11):
-                    x = (frame if frame < 4 else frame - 4) * 32
-                    y = 0 if frame < 4 else 48
-                    for row in range(48):
-                        pos = offset + 16 + 2 * ((y + row) * 256 + x)
-                        start = (48 * frame + row) * 64
-                        data[pos:pos+64] = frames[start:start+64]
-            prepared = data.copy()
+            folder.mkdir(parents=True, exist_ok=True)
+            prepared = data.copy() if style == "old" else modern_player(data, resources, name)
             tile_images(prepared, player=True)
             (folder / filename).write_bytes(prepared)
 

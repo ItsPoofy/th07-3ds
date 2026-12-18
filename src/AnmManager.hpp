@@ -174,6 +174,18 @@ struct AnmManager
             ++scriptTicksThisFrame;
             return 0;
         }
+        // WAIT spends most of its lifetime decrementing one timer. Once the
+        // timer has been initialized, avoid re-entering the full interpreter
+        // until the final tick advances to the next instruction.
+        if (vm->currentInstruction && vm->currentInstruction->opcode == ANM_WAIT &&
+            vm->currentInstruction->time <= vm->currentTimeInScript.GetCurrent() && vm->waitTimer > 1 &&
+            !vm->pendingInterrupt && !g_SuppressAnmAdvance)
+        {
+            vm->waitTimer--;
+            vm->currentTimeInScript--; // AdvanceChannels increments it again.
+            AdvanceChannels(vm, true);
+            return 0;
+        }
         return TouhouCtr::TickAnimation<ANM_STOP, ANM_STOP_HIDE>(
             vm->currentInstruction, vm->currentTimeInScript.GetCurrent(), vm->pendingInterrupt != 0,
             g_SuppressAnmAdvance, [&] { return ExecuteScript(vm); },
@@ -200,6 +212,15 @@ struct AnmManager
     void ReleaseTexture(i32 textureIdx);
     void ReleaseVertexBuffer();
     void ResetVertexBuffer();
+    ZunResult SetParticleSprite(AnmVm *vm, i32 spriteIdx)
+    {
+        if (sprites[spriteIdx].sourceFileIndex < 0)
+            return ZUN_ERROR;
+        vm->activeSpriteIdx = (i16)spriteIdx;
+        vm->sprite = &sprites[spriteIdx];
+        return ZUN_SUCCESS;
+    }
+
     ZunResult SetActiveSprite(AnmVm *vm, i32 spriteIdx);
     void SetAndExecuteScript(AnmVm *vm, AnmRawInstr *beginningOfScript);
     void SetRenderStateForVm(AnmVm *vm);

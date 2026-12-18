@@ -130,6 +130,18 @@ def spell_strips(dest, cards):
             file.write(tiled(rgba8(strip)))
 
 
+def regular_score_digits(target):
+    # Only the first ten cells change. The bonus and both pixel fade banks stay intact.
+    shifts = (8, 4, 0, 12)  # ARGB4444 in RGBA channel order
+    for digit in range(10):
+        cell = target[48:64, digit * 16:(digit + 1) * 16]
+        rgba = np.stack([((cell >> shift) & 15) * 17 for shift in shifts], axis=-1)
+        glyph = Image.fromarray(rgba.astype(np.uint8)).resize((8, 8), Image.Resampling.LANCZOS)
+        channels = np.asarray(glyph, dtype="<u2") >> 4
+        target[:8, digit * 8:(digit + 1) * 8] = sum(
+            channels[:, :, i] << shift for i, shift in enumerate(shifts))
+
+
 def translate_texture(data, resources):
     pos = 0
     while True:
@@ -165,6 +177,14 @@ def translate_texture(data, resources):
                 view = target[:image.height, :image.width]
                 mask = pixels[:, :, 3] != 0
                 view[mask] = packed[mask]
+            if path in ("data/ascii/ascii.png", "data/ascii/asciis.png"):
+                header = pos + offset
+                fmt, width, height, length = struct.unpack_from("<HHHI", data, header + 6)
+                if (fmt, width, height, length) != (5, 256, 256, 256 * 256 * 2):
+                    raise ValueError(f"Unexpected score atlas format: {path}")
+                target = np.frombuffer(data, dtype="<u2", count=width * height,
+                                       offset=header + 16).reshape(height, width)
+                regular_score_digits(target)
         if not following:
             return data
         pos += following

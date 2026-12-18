@@ -1,4 +1,5 @@
 #pragma once
+#include <touhou_ctr/BulletSpawn.hpp>
 
 #include "ZunColor.hpp"
 #include "ZunMath.hpp"
@@ -168,23 +169,36 @@ struct AnmVm
         this->rotation.z = z;
     }
 
-    static void AssignVm(AnmVm *out, AnmVm *vm)
+    // Bullet quads use sprite dimensions and interpolated channels directly.
+    // Keep the four matrices out of the copy when a volley fills the pool.
+    static void AssignBulletVm(AnmVm *out, const AnmVm *source)
     {
-        if (out->anmFileIdx != vm->anmFileIdx || vm->currentInstruction)
-        {
-            *out = *vm;
-        }
+        if (out->anmFileIdx == source->anmFileIdx && !source->currentInstruction)
+            return;
+
+        constexpr size_t matrixStart = offsetof(AnmVm, baseTransformMatrix);
+        constexpr size_t spriteStart = offsetof(AnmVm, activeSpriteIdx);
+        static_assert(spriteStart - matrixStart == 4 * sizeof(ZunMatrix));
+        TouhouCtr::CopySpriteAnimation<matrixStart, spriteStart>(*out, *source);
     }
 
     void UpdatePrev()
     {
-        this->prevRotation = this->rotation;
+        prevRotation.x = rotation.x;
+        prevRotation.y = rotation.y;
+        prevPos = pos;
+        UpdateBulletFrame();
+    }
+
+    // Bullet positions come from physics. Their quad only rotates around Z.
+    void UpdateBulletFrame()
+    {
+        prevRotation.z = rotation.z;
         this->prevScale = this->scale;
         this->prevUvScrollPos = this->uvScrollPos;
         this->prevColor = this->color;
         this->prevColor2 = this->color2;
         this->prevUseColor2 = this->useColor2;
-        this->prevPos = this->pos;
     }
 
     i32 *GetVar(i32 *paramId, u16 mask, u32 idx);

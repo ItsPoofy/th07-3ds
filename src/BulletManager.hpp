@@ -87,7 +87,7 @@ struct BulletSprites
         CopyProperties(source);
         spriteBullet = source.spriteBullet;
         spriteSpawnEffectDonut = source.spriteSpawnEffectDonut;
-        spriteSpawnEffectDonut.UpdatePrev();
+        spriteSpawnEffectDonut.UpdateBulletFrame();
         switch (state)
         {
         case BULLET_SPAWNING_FAST:
@@ -104,8 +104,8 @@ struct BulletSprites
 
     void UpdateEffectPrev()
     {
-        spawn.UpdatePrev();
-        spriteSpawnEffectDonut.UpdatePrev();
+        spawn.UpdateBulletFrame();
+        spriteSpawnEffectDonut.UpdateBulletFrame();
     }
 };
 
@@ -256,14 +256,14 @@ struct Bullet
         prevAngle = angle;
         if (state == BULLET_DESPAWN)
         {
-            payload->sprites.spriteSpawnEffectDonut.UpdatePrev();
+            payload->sprites.spriteSpawnEffectDonut.UpdateBulletFrame();
             return;
         }
 
         // A spawn can finish and run the normal animation in the same tick.
-        payload->sprites.spriteBullet.UpdatePrev();
+        payload->sprites.spriteBullet.UpdateBulletFrame();
         if (state != BULLET_NORMAL)
-            payload->sprites.spawn.UpdatePrev();
+            payload->sprites.spawn.UpdateBulletFrame();
     }
 
     void UpdateBulletBurstSpeed();
@@ -342,7 +342,7 @@ struct BulletManager
                                             Bullet *bullet, i32 spriteOffset);
     i32 SpawnBulletPattern(struct EnemyBulletShooter *bulletProps);
     Laser *SpawnLaserPattern(struct EnemyLaserShooter *laserProps);
-    i32 SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32 y, f32 angle);
+    i32 SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32 y, f32 angle, f32 bulletSpeed);
     void StopBulletMovement();
 
     template <class Visit> void ForEachScriptBullet(Visit visit)

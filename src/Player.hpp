@@ -218,6 +218,7 @@ struct Player
     i32 CalcKillboxCollision(ZunVec3 *center, ZunVec3 *size);
     i32 CalcLaserHitbox(ZunVec3 *center, ZunVec3 *size, ZunVec3 *origin, f32 rotation,
                         ZunBool canGraze);
+    i32 CheckActiveBombBoxes(ZunVec3 *center, ZunVec3 *size);
     i32 CalcBombCollision(ZunVec3 *center, ZunVec3 *size);
     struct DamageSources;
     i32 CalcDamageToEnemy(ZunVec3 *center, ZunVec3 *size, i32 *bombHit, DamageSources *sources);

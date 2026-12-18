@@ -727,6 +727,13 @@ void Player::DrawBulletExplosions()
     PlayerBullet *bullet;
     i32 i;
 
+    // Lily's hit flashes stack over her sprite. The sisters use a separate
+    // controller in slot zero once their fight starts.
+    const auto *boss = g_EnemyManager.bosses[0];
+    const bool lily = g_GameManager.currentStage == STAGE4 && boss && boss->active &&
+                      !boss->hasNoCollision && !g_EnemyManager.bosses[1];
+    const auto center = lily ? boss->prevRenderPos.Lerp(boss->pos, g_RenderAlpha) : ZunVec3{};
+
     bullet = this->bullets;
     for (i = 0; i < ARRAY_SIZE_SIGNED(this->bullets); i++, bullet++)
     {
@@ -746,6 +753,18 @@ void Player::DrawBulletExplosions()
         bullet->vm.pos.x = g_GameManager.arcadeRegionTopLeftPos.x + drawPos.x;
         bullet->vm.pos.y = g_GameManager.arcadeRegionTopLeftPos.y + drawPos.y;
         bullet->vm.pos.z = 0.4f;
+        if (lily && fabsf(drawPos.x - center.x) < 32.f && fabsf(drawPos.y - center.y) < 32.f)
+        {
+            auto &vm = bullet->vm;
+            const auto alpha = vm.color.bytes.a;
+            const auto previousAlpha = vm.prevColor.bytes.a;
+            vm.color.bytes.a /= 8;
+            vm.prevColor.bytes.a /= 8;
+            g_AnmManager->Draw(&vm);
+            vm.color.bytes.a = alpha;
+            vm.prevColor.bytes.a = previousAlpha;
+            continue;
+        }
         g_AnmManager->Draw(&bullet->vm);
     }
 }
@@ -957,16 +976,15 @@ void Player::RebuildBombBoxCache()
 
 i32 Player::CalcBombCollision(ZunVec3 *center, ZunVec3 *size)
 {
-    if (this->dirtyBombBoxes)
-    {
+    if (dirtyBombBoxes)
         RebuildBombBoxCache();
-    }
+    if (!numActiveBombClearBoxes)
+        return PLAYER_COLLISION_NONE;
+    return CheckActiveBombBoxes(center, size);
+}
 
-    if (this->numActiveBombClearBoxes == 0)
-    {
-        return 0;
-    }
-
+i32 Player::CheckActiveBombBoxes(ZunVec3 *center, ZunVec3 *size)
+{
     if (useBombBands)
     {
         const auto &row = bombBands.At(center->y);
@@ -1058,31 +1076,15 @@ i32 Player::CalcKillboxCollision(ZunVec3 *center, ZunVec3 *size)
 
 i32 Player::CheckGraze(ZunVec3 *center, ZunVec3 *size)
 {
-    ZunVec3 bulletBottomRight;
-    ZunVec3 bulletTopLeft;
-
-    this->itemType = ITEM_POINT_BULLET;
-
+    itemType = ITEM_POINT_BULLET;
     if (CalcBombCollision(center, size))
-    {
         return PLAYER_COLLISION_BOMB;
-    }
-
-    bulletTopLeft.x = center->x - size->x / 2.0f - 20.0f;
-    bulletTopLeft.y = center->y - size->y / 2.0f - 20.0f;
-    bulletBottomRight.x = center->x + size->x / 2.0f + 20.0f;
-    bulletBottomRight.y = center->y + size->y / 2.0f + 20.0f;
-
-    if (this->playerState == PLAYER_STATE_DEAD || this->playerState == PLAYER_STATE_SPAWNING)
-    {
+    if (playerState == PLAYER_STATE_DEAD || playerState == PLAYER_STATE_SPAWNING)
         return PLAYER_COLLISION_NONE;
-    }
 
-    if (this->grazeTopLeft.x > bulletBottomRight.x || this->grazeBottomRight.x < bulletTopLeft.x ||
-        this->grazeTopLeft.y > bulletBottomRight.y || this->grazeBottomRight.y < bulletTopLeft.y)
-    {
+    if (TouhouCtr::GrazeAxis(center->x, size->x).Outside(grazeTopLeft.x, grazeBottomRight.x) ||
+        TouhouCtr::GrazeAxis(center->y, size->y).Outside(grazeTopLeft.y, grazeBottomRight.y))
         return PLAYER_COLLISION_NONE;
-    }
 
     ScoreGraze(center);
     return PLAYER_COLLISION_HIT;

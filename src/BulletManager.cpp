@@ -86,20 +86,20 @@ void BulletManager::SetActiveSpriteByResolution(AnmVm *sprite, AnmVm *bulletType
     {
         if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 16.0f)
         {
-            g_AnmManager->SetActiveSprite(sprite, bulletTypeTemplate->activeSpriteIdx +
-                                                      g_BulletSpriteOffset16Px[spriteOffset]);
+            g_AnmManager->SetParticleSprite(sprite, bulletTypeTemplate->activeSpriteIdx +
+                                                        g_BulletSpriteOffset16Px[spriteOffset]);
         }
         else
         {
             if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 32.0f)
             {
-                g_AnmManager->SetActiveSprite(sprite, bulletTypeTemplate->activeSpriteIdx +
-                                                          g_BulletSpriteOffset32Px[spriteOffset]);
+                g_AnmManager->SetParticleSprite(sprite, bulletTypeTemplate->activeSpriteIdx +
+                                                            g_BulletSpriteOffset32Px[spriteOffset]);
             }
             else
             {
-                g_AnmManager->SetActiveSprite(sprite,
-                                              bulletTypeTemplate->activeSpriteIdx + spriteOffset);
+                g_AnmManager->SetParticleSprite(sprite,
+                                                bulletTypeTemplate->activeSpriteIdx + spriteOffset);
             }
         }
     }
@@ -122,24 +122,14 @@ void BulletManager::ReleaseBullet(Bullet *bullet)
     bullet->Initialize();
 }
 
-i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32 y, f32 angle)
+i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32 y, f32 angle, f32 bulletSpeed)
 {
     f32 bulletAngle;
-    f32 bulletSpeed;
     Bullet *bullet = AllocateBullet();
     if (!bullet)
         return 1;
 
     bulletAngle = 0.0f;
-    if (bulletProps->count2 > 1)
-    {
-        bulletSpeed = bulletProps->speed1 - (bulletProps->speed1 - bulletProps->speed2) * (f32)y /
-                                                (f32)(i32)bulletProps->count2;
-    }
-    else
-    {
-        bulletSpeed = bulletProps->speed1;
-    }
     switch (bulletProps->aimMode)
     {
     case BULLET_AIM_SPREAD_AIMED:
@@ -204,52 +194,28 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     bullet->exFlags = (i16)bulletProps->flags;
     bullet->spriteOffset = bulletProps->spriteOffset;
     bullet->state2 = 0;
-    AnmVm::AssignVm(&bullet->payload->sprites.spriteBullet, &bulletProps->sprites->spriteBullet);
-    AnmVm::AssignVm(&bullet->payload->sprites.spriteSpawnEffectDonut,
-                    &bulletProps->sprites->spriteSpawnEffectDonut);
+    AnmVm::AssignBulletVm(&bullet->payload->sprites.spriteBullet,
+                          &bulletProps->sprites->spriteBullet);
+    AnmVm::AssignBulletVm(&bullet->payload->sprites.spriteSpawnEffectDonut,
+                          &bulletProps->sprites->spriteSpawnEffectDonut);
     bullet->payload->sprites.CopyProperties(*bulletProps->sprites);
     bullet->soundIdx = bulletProps->soundOverride;
     bullet->spawnDelay = 0;
     if (bullet->payload->sprites.spriteBullet.activeSpriteIdx !=
         bulletProps->sprites->spriteBullet.activeSpriteIdx + bulletProps->spriteOffset)
     {
-        g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
-                                      bulletProps->sprites->spriteBullet.activeSpriteIdx +
-                                          bulletProps->spriteOffset);
+        g_AnmManager->SetParticleSprite(&bullet->payload->sprites.spriteBullet,
+                                        bulletProps->sprites->spriteBullet.activeSpriteIdx +
+                                            bulletProps->spriteOffset);
     }
-    if (bullet->payload->sprites.spriteSpawnEffectDonut.activeSpriteIdx !=
-        bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx + bulletProps->spriteOffset)
-    {
-        if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 16.0f)
-        {
-            g_AnmManager->SetActiveSprite(
-                &bullet->payload->sprites.spriteSpawnEffectDonut,
-                bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx +
-                    g_BulletSpriteOffset16Px[bulletProps->spriteOffset]);
-        }
-        else
-        {
-            if (bullet->payload->sprites.spriteBullet.sprite->heightPx <= 32.0f)
-            {
-                g_AnmManager->SetActiveSprite(
-                    &bullet->payload->sprites.spriteSpawnEffectDonut,
-                    bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx +
-                        g_BulletSpriteOffset32Px[bulletProps->spriteOffset]);
-            }
-            else
-            {
-                g_AnmManager->SetActiveSprite(
-                    &bullet->payload->sprites.spriteSpawnEffectDonut,
-                    bulletProps->sprites->spriteSpawnEffectDonut.activeSpriteIdx +
-                        bulletProps->spriteOffset);
-            }
-        }
-    }
+    SetActiveSpriteByResolution(&bullet->payload->sprites.spriteSpawnEffectDonut,
+                                &bulletProps->sprites->spriteSpawnEffectDonut, bullet,
+                                bulletProps->spriteOffset);
 
     if (bulletProps->flags & 2)
     {
-        AnmVm::AssignVm(&bullet->payload->sprites.spawn,
-                        &bulletProps->sprites->spriteSpawnEffectFast);
+        AnmVm::AssignBulletVm(&bullet->payload->sprites.spawn,
+                              &bulletProps->sprites->spriteSpawnEffectFast);
         SetActiveSpriteByResolution(&bullet->payload->sprites.spawn,
                                     &bulletProps->sprites->spriteSpawnEffectFast, bullet,
                                     bulletProps->spriteOffset);
@@ -259,8 +225,8 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     }
     else if (bulletProps->flags & 4)
     {
-        AnmVm::AssignVm(&bullet->payload->sprites.spawn,
-                        &bulletProps->sprites->spriteSpawnEffectNormal);
+        AnmVm::AssignBulletVm(&bullet->payload->sprites.spawn,
+                              &bulletProps->sprites->spriteSpawnEffectNormal);
         SetActiveSpriteByResolution(&bullet->payload->sprites.spawn,
                                     &bulletProps->sprites->spriteSpawnEffectNormal, bullet,
                                     (i32)bulletProps->spriteOffset);
@@ -270,8 +236,8 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     }
     else if (bulletProps->flags & 8)
     {
-        AnmVm::AssignVm(&bullet->payload->sprites.spawn,
-                        &bulletProps->sprites->spriteSpawnEffectSlow);
+        AnmVm::AssignBulletVm(&bullet->payload->sprites.spawn,
+                              &bulletProps->sprites->spriteSpawnEffectSlow);
         SetActiveSpriteByResolution(&bullet->payload->sprites.spawn,
                                     &bulletProps->sprites->spriteSpawnEffectSlow, bullet,
                                     (i32)bulletProps->spriteOffset);
@@ -285,7 +251,7 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
     bullet->curCmdIdx = 0;
     bullet->commandBlocked = false;
     bullet->RunCommands();
-    bullet->payload->sprites.spriteBullet.UpdatePrev();
+    bullet->payload->sprites.spriteBullet.UpdateBulletFrame();
     bullet->payload->sprites.UpdateEffectPrev();
 
     if (this->screenClearTime != 0 && (bullet->moreFlags & 0x1000) == 0)
@@ -577,9 +543,12 @@ i32 BulletManager::SpawnBulletPattern(EnemyBulletShooter *bulletProps)
     angle = g_Player.AngleToPlayer(&bulletProps->pos);
     for (x = 0; x < bulletProps->count2; x++)
     {
+        const float speed = bulletProps->count2 > 1
+            ? TouhouCtr::BulletRowSpeed(bulletProps->speed1, bulletProps->speed2, x, bulletProps->count2)
+            : bulletProps->speed1;
         for (y = 0; y < bulletProps->count1; y++)
         {
-            if (SpawnSingleBullet(bulletProps, y, x, angle))
+            if (SpawnSingleBullet(bulletProps, y, x, angle, speed))
             {
                 goto stop;
             }
@@ -1230,8 +1199,8 @@ AnmVm *Bullet::PrepareDraw()
     vm->prevColor = vm->color;
     if (vm->autoRotate)
     {
-        vm->SetRotationZ(utils::AddNormalizeAngle(
-            ZUN_PI / 2.0f + utils::LerpAngle(this->prevAngle, this->angle, g_RenderAlpha), 0.0f));
+        const float drawAngle = prevAngle == angle ? angle : utils::LerpAngle(prevAngle, angle, g_RenderAlpha);
+        vm->SetRotationZ(utils::AddNormalizeAngle(ZUN_PI / 2.0f + drawAngle, 0.0f));
         vm->prevRotation.z = vm->rotation.z;
         vm->updateRotation = 1;
     }
@@ -1492,9 +1461,9 @@ void BulletManager::StopBulletMovement()
         bullet->velocity = ZunVec3(0.0f, 0.0f, 0.0f);
         bullet->speed = 0.0f;
         bullet->spriteOffset = 0;
-        g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
-                                      (i32)bullet->payload->sprites.spriteBullet.baseSpriteIdx +
-                                          (i32)bullet->spriteOffset);
+        g_AnmManager->SetParticleSprite(&bullet->payload->sprites.spriteBullet,
+                                        (i32)bullet->payload->sprites.spriteBullet.baseSpriteIdx +
+                                            (i32)bullet->spriteOffset);
     });
 }
 

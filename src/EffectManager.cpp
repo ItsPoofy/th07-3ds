@@ -46,7 +46,7 @@ EffectTypeInfo g_EffectMapping[34] = {
      EffectManager::InitRandomDir}, // script32
     {ANM_SCRIPT_BULLETS_ENEMY_UNK5, EffectManager::UpdateGather240Frames,
      EffectManager::InitRandomDir},                                    // script33
-    {ANM_SCRIPT_BULLETS_ENEMY_UNK18, EffectManager::UpdateNoOp, NULL}, // script46
+    {ANM_SCRIPT_BULLETS_ENEMY_UNK18, nullptr, NULL}, // script46
     {ANM_SCRIPT_BULLETS_FALLING_WEATHER, EffectManager::UpdateWeatherPhysics,
      EffectManager::InitWeatherForward},          // script48
     {ANM_SCRIPT_BULLETS_ENEMY_UNK21, NULL, NULL}, // script52
@@ -54,12 +54,12 @@ EffectTypeInfo g_EffectMapping[34] = {
      EffectManager::InitRandomDirWithSpeed}, // script49
     {ANM_SCRIPT_STAGE_BG_SHOW_CRESCENT_ST3, EffectManager::UpdateAttachToCamera, NULL},
     {ANM_SCRIPT_BULLETS_ENEMY_UNK20, EffectManager::UpdateAttachToPlayer, NULL}, // script51
-    {ANM_SCRIPT_BULLETS_SHOW_SPELL_RING, EffectManager::UpdateNoOp, NULL},
+    {ANM_SCRIPT_BULLETS_SHOW_SPELL_RING, nullptr, NULL},
     {ANM_SCRIPT_BULLETS_FALLING_WEATHER, EffectManager::UpdateWeatherPhysics,
      EffectManager::InitWeatherVortex},
     {ANM_SCRIPT_BULLETS_FALLING_WEATHER, EffectManager::UpdateWeatherPhysics,
      EffectManager::InitWeatherBackward},
-    {ANM_SCRIPT_BULLETS_SHOW_BORDER, EffectManager::UpdateNoOp, NULL},
+    {ANM_SCRIPT_BULLETS_SHOW_BORDER, nullptr, NULL},
     {ANM_SCRIPT_BULLETS_ENEMY_UNK7, EffectManager::UpdateBurst30Frames,
      EffectManager::InitRandomDir}, // script35
     {ANM_SCRIPT_BULLETS_FALLING_WEATHER, EffectManager::UpdateWeatherPhysics,
@@ -130,36 +130,29 @@ i32 EffectManager::Init2dEffect(Effect *effect)
 i32 EffectManager::UpdateOrbitEffect(Effect *effect)
 {
     f32 fadeOutRatio;
-    ZunVec3 orbitAxis;
-    f32 cosAngle;
+    // ECL supplies the direction after spawning. It stays fixed while the
+    // emitter moves and the radius and angle change.
+    if (effect->timer.GetCurrent() == 0)
+    {
+        auto &axis = effect->orbitAxis;
+        axis.Normalize(&effect->direction);
+        auto &offset = effect->orbitDirection;
+        offset.x = axis.y - axis.z * 0.0f;
+        offset.y = axis.z * 0.0f - axis.x;
+        offset.z = axis.x * 0.0f - axis.y * 0.0f;
+        if (offset.LengthSq() >= 0.00001f)
+            offset.Normalize(&offset);
+    }
+
+    const float sine = sinf(effect->angleVel);
+    ZunQuaternion rotation;
+    rotation.x = effect->orbitAxis.x * sine;
+    rotation.y = effect->orbitAxis.y * sine;
+    rotation.z = effect->orbitAxis.z * sine;
+    rotation.w = cosf(effect->angleVel);
     ZunMatrix rot;
-    f32 sinAngle;
-    ZunVec3 orbitOffset;
-
-    orbitAxis.Normalize(&effect->direction);
-    sinAngle = sinf(effect->angleVel);
-    cosAngle = cosf(effect->angleVel);
-
-    effect->rotationQuat.x = orbitAxis.x * sinAngle;
-    effect->rotationQuat.y = orbitAxis.y * sinAngle;
-    effect->rotationQuat.z = orbitAxis.z * sinAngle;
-    effect->rotationQuat.w = cosAngle;
-
-    rot.RotationQuaternion(&effect->rotationQuat);
-
-    orbitOffset.x = orbitAxis.y * 1.0f - orbitAxis.z * 0.0f;
-    orbitOffset.y = orbitAxis.z * 0.0f - orbitAxis.x * 1.0f;
-    orbitOffset.z = orbitAxis.x * 0.0f - orbitAxis.y * 0.0f;
-
-    if (orbitOffset.LengthSq() < 0.00001f)
-    {
-        orbitAxis = ZunVec3(1.0f, 0.0f, 0.0f);
-    }
-    else
-    {
-        orbitOffset.Normalize(&orbitOffset);
-    }
-
+    rot.RotationQuaternion(&rotation);
+    ZunVec3 orbitOffset = effect->orbitDirection;
     orbitOffset *= effect->radius;
     orbitOffset.TransformCoord(&orbitOffset, &rot);
     orbitOffset.z *= 6.0f;
@@ -569,10 +562,13 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
             continue;
         }
 
-        bool firstUpdate = effect->timer.GetCurrent() == 0;
-
-        effect->vm.UpdatePrev();
-        effect->prevPos = effect->pos;
+        // On the first tick interpolation starts at the post-script state.
+        const bool firstUpdate = effect->timer.GetCurrent() == 0;
+        if (!firstUpdate)
+        {
+            effect->vm.UpdatePrev();
+            effect->prevPos = effect->pos;
+        }
 
         arg->activeEffects++;
         if (effect->callback && effect->callback(effect) != 1)
@@ -633,7 +629,12 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
 u32 EffectManager::OnDraw(EffectManager *arg)
 {
     auto sortAndDraw = [](Effect *layerHead, bool isBillboard) {
-        Effect *active[409];
+        struct DrawEntry
+        {
+            Effect *effect;
+            i32 texture;
+        };
+        DrawEntry active[ARRAY_SIZE_SIGNED(g_EffectManager.effects)];
         i32 count = 0;
         Effect *effect = layerHead->next;
         while (effect)
@@ -644,21 +645,22 @@ u32 EffectManager::OnDraw(EffectManager *arg)
                 effect = effect->next;
                 continue;
             }
-            active[count++] = effect;
+            const auto *sprite = effect->vm.sprite;
+            active[count++] = {effect, sprite ? sprite->sourceFileIndex : -1};
             effect = effect->next;
         }
 
-        std::sort(active, active + count, [](Effect *a, Effect *b) {
-            i32 texA = a->vm.sprite ? a->vm.sprite->sourceFileIndex : -1;
-            i32 texB = b->vm.sprite ? b->vm.sprite->sourceFileIndex : -1;
-            return texA < texB;
+        // Cache texture keys without changing the sort's ordering of equal-key effects.
+        std::sort(active, active + count, [](const DrawEntry &a, const DrawEntry &b) {
+            return a.texture < b.texture;
         });
 
         ParticleStream stream;
         for (i32 i = 0; i < count; ++i)
         {
-            auto &vm = active[i]->vm;
-            vm.pos = active[i]->prevPos.Lerp(active[i]->pos, g_RenderAlpha);
+            auto *entry = active[i].effect;
+            auto &vm = entry->vm;
+            vm.pos = entry->prevPos.Lerp(entry->pos, g_RenderAlpha);
             if (isBillboard)
             {
                 g_AnmManager->DrawBillboard(&vm);

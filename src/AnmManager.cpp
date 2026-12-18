@@ -528,13 +528,9 @@ void AnmManager::LoadSprite(u32 spriteIdx, AnmLoadedSprite *sprite)
 
 ZunResult AnmManager::SetActiveSprite(AnmVm *vm, i32 spriteIdx)
 {
-    if (this->sprites[spriteIdx].sourceFileIndex < 0)
-    {
+    if (SetParticleSprite(vm, spriteIdx) != ZUN_SUCCESS)
         return ZUN_ERROR;
-    }
 
-    vm->activeSpriteIdx = (i16)spriteIdx;
-    vm->sprite = &this->sprites[spriteIdx];
     vm->baseTransformMatrix.Identity();
     vm->baseTransformMatrix.m[0][0] = vm->sprite->widthPx / 256.0f;
     vm->baseTransformMatrix.m[1][1] = vm->sprite->heightPx / 256.0f;
@@ -706,7 +702,6 @@ ZunResult AnmManager::DrawInner(AnmVm *vm)
 {
     f32 triangleX1, triangleX2, triangleY1, triangleY2;
 
-    Float2 drawUv = vm->prevUvScrollPos.LerpUv(vm->uvScrollPos, g_RenderAlpha);
     g_QuadVertices[0].pos.x += this->offset.x;
     g_QuadVertices[0].pos.y += this->offset.y;
     g_QuadVertices[1].pos.x += this->offset.x;
@@ -715,26 +710,6 @@ ZunResult AnmManager::DrawInner(AnmVm *vm)
     g_QuadVertices[2].pos.y += this->offset.y;
     g_QuadVertices[3].pos.x += this->offset.x;
     g_QuadVertices[3].pos.y += this->offset.y;
-
-    g_QuadVertices[0].textureUV.x = g_QuadVertices[2].textureUV.x =
-        vm->sprite->uvStart.x + drawUv.x;
-    g_QuadVertices[1].textureUV.x = g_QuadVertices[3].textureUV.x = vm->sprite->uvEnd.x + drawUv.x;
-    g_QuadVertices[0].textureUV.y = g_QuadVertices[1].textureUV.y =
-        vm->sprite->uvStart.y + drawUv.y;
-    g_QuadVertices[2].textureUV.y = g_QuadVertices[3].textureUV.y = vm->sprite->uvEnd.y + drawUv.y;
-
-    // Keep the bilinear footprint within each animation cell, including flipped frames.
-    if (vm->sprite->sourceFileIndex == ANM_FILE_PLAYER && !drawUv.x && !drawUv.y)
-    {
-        const float du = .5f / vm->sprite->textureWidth;
-        const float dv = .5f / vm->sprite->textureHeight;
-        for (int corner = 0; corner < 4; ++corner)
-        {
-            auto &uv = g_QuadVertices[corner].textureUV;
-            uv.x += (corner & 1) ? -du : du;
-            uv.y += (corner & 2) ? -dv : dv;
-        }
-    }
 
     triangleX1 = std::max(g_QuadVertices[0].pos.x, g_QuadVertices[1].pos.x);
     triangleX1 = std::max(g_QuadVertices[2].pos.x, triangleX1);
@@ -757,6 +732,27 @@ ZunResult AnmManager::DrawInner(AnmVm *vm)
         triangleY2 > g_Supervisor.viewport.y + g_Supervisor.viewport.height)
     {
         return ZUN_SUCCESS;
+    }
+
+    Float2 drawUv = vm->prevUvScrollPos.LerpUv(vm->uvScrollPos, g_RenderAlpha);
+    g_QuadVertices[0].textureUV.x = g_QuadVertices[2].textureUV.x =
+        vm->sprite->uvStart.x + drawUv.x;
+    g_QuadVertices[1].textureUV.x = g_QuadVertices[3].textureUV.x = vm->sprite->uvEnd.x + drawUv.x;
+    g_QuadVertices[0].textureUV.y = g_QuadVertices[1].textureUV.y =
+        vm->sprite->uvStart.y + drawUv.y;
+    g_QuadVertices[2].textureUV.y = g_QuadVertices[3].textureUV.y = vm->sprite->uvEnd.y + drawUv.y;
+
+    // Keep the bilinear footprint within each animation cell, including flipped frames.
+    if (vm->sprite->sourceFileIndex == ANM_FILE_PLAYER && !drawUv.x && !drawUv.y)
+    {
+        const float du = .5f / vm->sprite->textureWidth;
+        const float dv = .5f / vm->sprite->textureHeight;
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            auto &uv = g_QuadVertices[corner].textureUV;
+            uv.x += (corner & 1) ? -du : du;
+            uv.y += (corner & 2) ? -dv : dv;
+        }
     }
 
     PrepareSprite(vm);

@@ -18,7 +18,8 @@ struct Effect
     ZunVec3 basePos;
     ZunVec3 emitterPos;
     ZunVec3 direction;
-    ZunQuaternion rotationQuat;
+    ZunVec3 orbitAxis;
+    ZunVec3 orbitDirection;
     f32 radius;
     f32 angleVel;
     ZunTimer timer;
@@ -63,6 +64,7 @@ struct EffectManager
     static i32 UpdateGather240Frames(Effect *effect);
     static i32 UpdateBurstEaseOut30Frames(Effect *effect);
     static i32 UpdateAttachToCamera(Effect *effect);
+    static i32 UpdateNoOp(Effect *effect);
     static i32 UpdateAttachToPlayer(Effect *effect);
     static i32 UpdateWeatherPhysics(Effect *effect);
     static i32 UpdateBurst30Frames(Effect *effect);
@@ -80,7 +82,6 @@ struct EffectManager
 
     static void ShiftEffectsAfterCameraTeleport(ZunVec3 *shift);
     static void ModifyEffect1eAcceleration();
-    static i32 UpdateNoOp(Effect *effect);
 
     void ReleaseEffect(Effect *effect)
     {

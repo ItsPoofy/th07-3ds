@@ -384,9 +384,10 @@ void EnemyEclInstr::ExInsReflectBulletsFromLasers(Enemy *enemy, EclRawInstr *ins
                             g_Supervisor.effectiveFramerateMultiplier * bullet->speed);
                         bullet->state2 = 10;
                         bullet->payload->sprites.Replace(g_BulletManager.bulletTypeTemplates[5], bullet->state);
-                        g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
-                                                      bullet->payload->sprites.spriteBullet.activeSpriteIdx +
-                                                          bullet->spriteOffset);
+                        g_AnmManager->SetParticleSprite(
+                            &bullet->payload->sprites.spriteBullet,
+                            bullet->payload->sprites.spriteBullet.activeSpriteIdx +
+                                bullet->spriteOffset);
                     }
                 }
             });
@@ -458,9 +459,10 @@ void EnemyEclInstr::ExInsShootBulletsAlongLaser(Enemy *enemy, EclRawInstr *instr
                         bullet->velocity.y = -dirY;
                     }
                     bullet->payload->sprites.Replace(g_BulletManager.bulletTypeTemplates[5], bullet->state);
-                    g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
-                                                  bullet->payload->sprites.spriteBullet.activeSpriteIdx +
-                                                      bullet->spriteOffset);
+                    g_AnmManager->SetParticleSprite(
+                        &bullet->payload->sprites.spriteBullet,
+                        bullet->payload->sprites.spriteBullet.activeSpriteIdx +
+                            bullet->spriteOffset);
                     bullet->angle = atan2f(bullet->velocity.y, bullet->velocity.x);
                     bullet->velocity.FromAngleMagnitude(bullet->angle, bullet->speed);
                     if (g_GameManager.difficulty < 2)
@@ -505,8 +507,8 @@ void EnemyEclInstr::ExInsYoumuSetGameSpeed(Enemy *enemy, EclRawInstr *instr)
         if (bullet->payload->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_ARROWHEAD &&
             bullet->payload->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_ARROWHEAD_WHITE)
         {
-            g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
-                                          ANM_SPRITE_BULLETS_ARROWHEAD_WHITE);
+            g_AnmManager->SetParticleSprite(&bullet->payload->sprites.spriteBullet,
+                                            ANM_SPRITE_BULLETS_ARROWHEAD_WHITE);
         }
     });
 }
@@ -528,8 +530,8 @@ void EnemyEclInstr::ExInsYoumuRestoreGameSpeed(Enemy *enemy, EclRawInstr *instr)
         if (bullet->payload->sprites.spriteBullet.activeSpriteIdx >= ANM_SPRITE_BULLETS_ARROWHEAD &&
             bullet->payload->sprites.spriteBullet.activeSpriteIdx <= ANM_SPRITE_BULLETS_ARROWHEAD_WHITE)
         {
-            g_AnmManager->SetActiveSprite(&bullet->payload->sprites.spriteBullet,
-                                          bullet->payload->sprites.spriteBullet.baseSpriteIdx);
+            g_AnmManager->SetParticleSprite(&bullet->payload->sprites.spriteBullet,
+                                            bullet->payload->sprites.spriteBullet.baseSpriteIdx);
         }
     });
     g_Supervisor.effectiveFramerateMultiplier = 1.0f / (f32)instr->args[1].i;
