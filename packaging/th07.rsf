@@ -15,14 +15,77 @@ AccessControlInfo:
     - DirectSdmc
   SystemMode: 64MB
   SystemModeExt: Legacy
-  CpuSpeed: 804MHz
-  EnableL2Cache: true
+  CpuSpeed: 268MHz
+  EnableL2Cache: false
   IdealProcessor: 0
   AffinityMask: 1
-  Priority: 48
+  # makerom adds 32 to application priorities.
+  Priority: 16
   HandleTableSize: 512
-  CanUseNonAlphabetAndNumber: true
-  CanShareDeviceMemory: true
+  DisableDebug: true
+  CoreVersion: 2
+  MaxCpu: 0x9e
+  ReleaseKernelMajor: 2
+  ReleaseKernelMinor: 33
+  MemoryType: Application
+  IORegisterMapping:
+    - 1ff50000-1ff57fff
+    - 1ff70000-1ff77fff
+  MemoryMapping:
+    - 1f000000-1f5fffff:r
+  # Match the application template kernel calls and memory mappings.
+  SystemCallAccess:
+    ControlMemory: 0x01
+    QueryMemory: 0x02
+    ExitProcess: 0x03
+    GetProcessIdealProcessor: 0x06
+    CreateThread: 0x08
+    ExitThread: 0x09
+    SleepThread: 0x0a
+    GetThreadPriority: 0x0b
+    SetThreadPriority: 0x0c
+    GetThreadIdealProcessor: 0x0f
+    GetProcessorID: 0x11
+    CreateMutex: 0x13
+    ReleaseMutex: 0x14
+    CreateSemaphore: 0x15
+    ReleaseSemaphore: 0x16
+    CreateEvent: 0x17
+    SignalEvent: 0x18
+    ClearEvent: 0x19
+    CreateTimer: 0x1a
+    SetTimer: 0x1b
+    CancelTimer: 0x1c
+    ClearTimer: 0x1d
+    CreateMemoryBlock: 0x1e
+    MapMemoryBlock: 0x1f
+    UnmapMemoryBlock: 0x20
+    CreateAddressArbiter: 0x21
+    ArbitrateAddressNoTimeout: 0x22
+    CloseHandle: 0x23
+    WaitSynchronization: 0x24
+    WaitSynchronizationN: 0x25
+    DuplicateHandle: 0x27
+    GetSystemTick: 0x28
+    GetHandleInfo: 0x29
+    GetSystemInfo: 0x2a
+    GetProcessInfo: 0x2b
+    GetThreadInfo: 0x2c
+    ConnectToPort: 0x2d
+    Svc2E: 0x2e
+    Svc2F: 0x2f
+    Svc30: 0x30
+    Svc31: 0x31
+    SendSyncRequest: 0x32
+    GetProcessId: 0x35
+    GetProcessIdOfThread: 0x36
+    GetThreadId: 0x37
+    GetResourceLimit: 0x38
+    GetResourceLimitLimitValues: 0x39
+    GetResourceLimitCurrentValues: 0x3a
+    Svc3B: 0x3b
+    Break: 0x3c
+    OutputDebugString: 0x3d
   ServiceAccessControl:
     - APT:U
     - fs:USER
@@ -32,6 +95,8 @@ AccessControlInfo:
     - cfg:u
     - ptm:u
     - ac:u
+    - ir:USER
+    - ndm:u
     - soc:U
     - ps:ps
     - am:net
@@ -39,3 +104,35 @@ SystemControlInfo:
   StackSize: 0x80000
   SaveDataSize: 0K
   RemasterVersion: 0
+  # Preserve the app:4 system module dependencies.
+  Dependency:
+    Module2402: 0x0004013000002402
+    Module1502: 0x0004013000001502
+    Module3402: 0x0004013000003402
+    Module1602: 0x0004013000001602
+    Module2602: 0x0004013000002602
+    Module1702: 0x0004013000001702
+    Module1802: 0x0004013000001802
+    Module2702: 0x0004013000002702
+    Module2802: 0x0004013000002802
+    Module1A02: 0x0004013000001a02
+    Module3202: 0x0004013000003202
+    Module1B02: 0x0004013000001b02
+    Module1C02: 0x0004013000001c02
+    Module1D02: 0x0004013000001d02
+    Module2902: 0x0004013000002902
+    Module1E02: 0x0004013000001e02
+    Module3302: 0x0004013000003302
+    Module1F02: 0x0004013000001f02
+    Module2002: 0x0004013000002002
+    Module2B02: 0x0004013000002b02
+    Module3502: 0x0004013000003502
+    Module2C02: 0x0004013000002c02
+    Module2D02: 0x0004013000002d02
+    Module2102: 0x0004013000002102
+    Module3102: 0x0004013000003102
+    Module2202: 0x0004013000002202
+    Module3702: 0x0004013000003702
+    Module2E02: 0x0004013000002e02
+    Module2302: 0x0004013000002302
+    Module2F02: 0x0004013000002f02

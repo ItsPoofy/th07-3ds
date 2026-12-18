@@ -33,13 +33,26 @@ with tempfile.TemporaryDirectory(prefix='th07-banner-') as temporary:
                     '-a', str(audio), '-o', str(build/'th07.bnr')], check=True)
 subprocess.run([args.makerom, '-f', 'cia', '-o', str(build/'th07.cia'), '-rsf', str(root/'packaging/th07.rsf'),
                 '-target', 't', '-elf', str(build/'th07.elf'), '-icon', str(build/'th07.smdh'),
-                '-banner', str(build/'th07.bnr'), '-desc', 'app:4', '-ver', str(version)], check=True)
+                '-banner', str(build/'th07.bnr'), '-ver', str(version)], check=True)
 with (build/'th07.cia').open('rb') as cia:
-    header, _, _, certificates, ticket = struct.unpack('<IHHII', cia.read(16))
+    header, _, _, certificates, ticket, tmd_size = struct.unpack('<IHHIII', cia.read(20))
     tmd = sum((size + 63) & ~63 for size in (header, certificates, ticket))
     cia.seek(tmd + 0x18c)
     title = int.from_bytes(cia.read(8), 'big')
     cia.seek(tmd + 0x1dc)
     if title != int(port['title'], 0) or int.from_bytes(cia.read(2), 'big') != version:
         raise ValueError('Unexpected CIA title or version. Use makerom v0.18.4.')
+
+    # The app:4 preset overrides the service list in the RSF. Check both
+    # the program and its access descriptor in the finished CIA.
+    content = tmd + ((tmd_size + 63) & ~63)
+    cia.seek(content + 0x100)
+    if cia.read(4) != b'NCCH':
+        raise ValueError('Missing NCCH header')
+    for offset in (0x250, 0x650):
+        cia.seek(content + 0x200 + offset)
+        services = {cia.read(8).rstrip(b'\0') for _ in range(34)}
+        missing = {b'ac:u', b'soc:U', b'ps:ps', b'am:net'} - services
+        if missing:
+            raise ValueError(f'Missing updater services: {sorted(missing)}')
 print(build/'th07.cia')
