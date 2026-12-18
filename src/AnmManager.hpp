@@ -165,6 +165,15 @@ struct AnmManager
     // Preserve both timer operations on STOP, including fractional game speeds.
     i32 TickParticle(AnmVm *vm)
     {
+        // A stopped particle with no interrupt or live channel cannot change
+        // until its script is explicitly resumed. Avoid re-reading the stop
+        // instruction and touching the fractional timer every frame.
+        if (vm->isStopped && !vm->pendingInterrupt && !g_SuppressAnmAdvance &&
+            !vm->rotates && !vm->grows && !vm->scrolls && !vm->activeInterpolations)
+        {
+            ++scriptTicksThisFrame;
+            return 0;
+        }
         return TouhouCtr::TickAnimation<ANM_STOP, ANM_STOP_HIDE>(
             vm->currentInstruction, vm->currentTimeInScript.GetCurrent(), vm->pendingInterrupt != 0,
             g_SuppressAnmAdvance, [&] { return ExecuteScript(vm); },
