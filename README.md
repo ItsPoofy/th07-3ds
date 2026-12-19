@@ -2,17 +2,16 @@
 
 <img src="tools/icon/icon.png" width="48" height="48" alt="Touhou 7 icon" />
 
-Touhou 7 for the 3DS is a port of **Touhou Youyoumu ~ Perfect Cherry Blossom** for Old and New Nintendo 3DS and 2DS systems. It builds on [some100/th07](https://github.com/some100/th07).
+Touhou 7 for the 3DS is a port of **Touhou Youyoumu ~ Perfect Cherry Blossom** for Old and New Nintendo 3DS and 2DS based on [some100/th07](https://github.com/some100/th07).
 
 ## Features
 
-- Start Custom Practice at a stage section, boss attack, spell card or specific frame.
-- Play in the original 4:3 layout or choose one of two layouts with a larger playfield on the top screen.
-- Choose the original or new player sprites.
-- Remap controls and set shooting and focus to toggle on a button press.
+- Use Custom Practice to practice at any specific point in a stage.
+- Use original or new player sprites.
+- Remap controls and set shooting and focus to toggle.
 - Use the Point of Collection at any power level or only at full power.
 - Show circular boss health bars, a focus hitbox indicator, rank and frame rate.
-- Play in Japanese or English, including dialogue, endings, spell names and Music Room commentary.
+- Play in Japanese or English.
 
 See [new features and settings](docs/features.md).
 
@@ -28,7 +27,7 @@ See [new features and settings](docs/features.md).
   <img src="docs/screenshots/original-8x.png" width="260" alt="Stage 1 in Original mode with the 4:3 playfield and HUD" />
 </p>
 
-Screenshots taken in Azahar at 3× internal resolution for the first row and 8× for Original mode.
+Screenshots taken in Azahar.
 
 ## Requirements
 
@@ -50,8 +49,6 @@ Choose how to launch the game.
 - **HOME Menu:** Install `th07.cia` with FBI from your SD card, or choose **Remote Install > Scan QR Code** in FBI and scan the code below.
 
 [![Download the latest CIA with FBI](docs/download-cia-qr.png)](https://github.com/ItsPoofy/th07-3ds/releases/latest/download/th07.cia)
-
-To play in English, go to **Option > Content > Language**, select **English**, and return to the title screen.
 
 ## Updates
 
@@ -76,7 +73,7 @@ Report problems in [Issues](https://github.com/ItsPoofy/th07-3ds/issues). Includ
 
 ## Building from source
 
-Touhou 7 uses [Prismriver](https://github.com/ItsPoofy/Prismriver), the 3DS game engine shared with Touhou 6, for bullet updates, stage rendering, menus and HUDs.
+Touhou 7 uses [Prismriver](https://github.com/ItsPoofy/Prismriver), a shared engine for future Touhou ports.
 
 See the [build instructions](docs/build.md) for the 3DSX.
 
