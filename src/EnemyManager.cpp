@@ -16,6 +16,19 @@
 #include "ZunResult.hpp"
 #include "utils.hpp"
 
+#include <touhou_ctr/BulletSpawn.hpp>
+#include <type_traits>
+
+namespace {
+void CopyEnemyTemplate(Enemy& destination, const Enemy& source)
+{
+    static_assert(std::is_trivially_copyable_v<Enemy> && alignof(Enemy) >= 4);
+    TouhouCtr::CopyAnimationWords<sizeof(Enemy)>(
+        reinterpret_cast<unsigned char*>(&destination),
+        reinterpret_cast<const unsigned char*>(&source));
+}
+}
+
 u32 g_SpellcardScore[SPELLCARD_COUNT] = {
     2000000, 2000000, 2200000, 2200000, 2400000, 2400000, 2400000, 2400000, 2400000, 2400000,
     2600000, 2600000, 2600000, 2600000, 2600000, 2600000, 2600000, 2600000, 2600000, 2600000,
@@ -81,7 +94,7 @@ Enemy *EnemyManager::SpawnEnemy(i32 eclSubId, ZunVec3 *pos, i32 life, i32 itemDr
 
     occupied.Include(index);
     liveSlots.Include(index);
-    *enemy = this->enemyTemplate;
+    CopyEnemyTemplate(*enemy, this->enemyTemplate);
     enemy->mirror = mirror;
     if (life >= 0)
     {
@@ -118,7 +131,7 @@ Enemy *EnemyManager::SpawnEnemyEx(i32 eclSubId, ZunVec3 *pos, i32 life, i32 item
 
     occupied.Include(index);
     liveSlots.Include(index);
-    *enemy = this->enemyTemplate;
+    CopyEnemyTemplate(*enemy, this->enemyTemplate);
     if (life >= 0)
     {
         enemy->life = life;

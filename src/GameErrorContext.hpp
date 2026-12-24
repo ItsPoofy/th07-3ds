@@ -30,8 +30,8 @@ struct GameErrorContext
             this->Log("---------------------------------------------------------- \n");
             if (this->m_ShowMessageBox)
             {
-                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "log", this->m_Buffer, NULL);
                 TouhouCtr::Log::Error("%s", m_Buffer);
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "log", this->m_Buffer, NULL);
             }
         }
     }

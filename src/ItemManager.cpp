@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include "ctr/Menu.hpp"
 #include "ReplayManager.hpp"
 #include "ItemManager.hpp"
@@ -26,6 +28,56 @@ u8 g_ItemDropTable[32] = {0, 0, 1, 0, 1, 0, 0, 7, 1, 1, 0, 0, 7, 1, 1, 0,
                           1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 7, 1, 1, 1, 0, 2};
 
 ItemManager g_ItemManager;
+
+namespace {
+struct StaticSpawn {
+    bool valid=false;
+    AnmRawInstr* first=nullptr;
+    AnmLoadedSprite* sprite=nullptr;
+    AnmVm snapshot;
+};
+StaticSpawn staticSpawn[10];
+// Item ANM scripts are immutable for the loaded bullet archive generation.
+// Reuse precisely the ranges that initialization writes; positions and
+// previous-frame state remain per-instance. All other scripts run normally.
+bool StartPreparedItem(AnmVm& vm,i32 type){
+    const int script=type+ANM_SCRIPT_BULLETS_ITEM_SPAWN_ARRAY;
+    const auto original=[&](){g_AnmManager->SetAnmIdxAndExecuteScript(&vm,script);};
+    if(g_SuppressAnmAdvance||type<0||type>=10){original();return false;}
+    auto* first=g_AnmManager->scripts[script];
+    if(!first||first->opcode!=ANM_SET_ACTIVE_SPRITE||first->time!=0||first->flags||first->size!=12){original();return false;}
+    const int idx=first->args[0].i+g_AnmManager->spriteIndices[script];
+    if(idx<0||idx>=MAX_SCRIPTS_SPRITES||g_AnmManager->sprites[idx].sourceFileIndex<0){original();return false;}
+    auto* sprite=&g_AnmManager->sprites[idx];
+    auto& cached=staticSpawn[type];
+    if(cached.valid&&cached.first==first&&cached.sprite==sprite&&cached.snapshot.activeSpriteIdx==idx){
+        constexpr auto firstBytes=offsetof(AnmVm,pos);
+        constexpr auto secondStart=offsetof(AnmVm,angleVel);
+        constexpr auto secondBytes=offsetof(AnmVm,activeSpriteIdx)-secondStart;
+        auto* dest=reinterpret_cast<unsigned char*>(&vm);
+        const auto* src=reinterpret_cast<const unsigned char*>(&cached.snapshot);
+        TouhouCtr::CopyAnimationWords<firstBytes>(dest,src);
+        TouhouCtr::CopyAnimationWords<secondBytes>(dest+secondStart,src+secondStart);
+        vm.anmFileIdx=i16(script);vm.beginningOfScript=first;vm.currentInstruction=nullptr;
+        vm.activeSpriteIdx=i16(idx);vm.sprite=sprite;vm.timeOfLastSpriteSet=0;
+        vm.UpdatePrev();++g_AnmManager->scriptsExecutedThisFrame;
+        return true;
+    }
+    auto* next=reinterpret_cast<AnmRawInstr*>(reinterpret_cast<u8*>(first)+12);
+    for(unsigned i=0;i<2&&next->time==0&&!next->flags&&
+       ((next->opcode==ANM_SET_ALPHA||next->opcode==ANM_SET_COLOR)&&next->size==12);++i)
+        next=reinterpret_cast<AnmRawInstr*>(reinterpret_cast<u8*>(next)+next->size);
+    const bool eligible=next->opcode==ANM_EXIT&&next->time==0&&!next->flags&&next->size==8;
+    cached.valid=false;
+    original();
+    if(eligible&&vm.currentInstruction==nullptr&&vm.sprite==sprite&&vm.activeSpriteIdx==idx&&vm.timeOfLastSpriteSet==0){
+        std::memcpy(&cached.snapshot,&vm,sizeof(vm));cached.first=first;cached.sprite=sprite;cached.valid=true;
+    }
+    return false;
+}
+}
+void ResetPreparedItemSprites(){for(auto& entry:staticSpawn)entry.valid=false;}
+
 
 void AngleToVector(ZunVec3 *vec, f32 angle, f32 speed)
 {
@@ -88,8 +140,7 @@ Item *ItemManager::SpawnItem(ZunVec3 *heading, i32 itemType, i32 state)
     {
         item->state = ITEM_STATE_DEFAULT;
     }
-    g_AnmManager->SetAnmIdxAndExecuteScript(&item->sprite,
-                                            itemType + ANM_SCRIPT_BULLETS_ITEM_SPAWN_ARRAY);
+    StartPreparedItem(item->sprite, itemType);
     item->sprite.color.color = 0xffffffff;
     item->sprite.UpdatePrev();
     item->sprite.zWriteDisable = 1;

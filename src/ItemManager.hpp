@@ -86,3 +86,4 @@ struct ItemManager
     SlotMask<MAX_ITEMS> activeItems;
 };
 extern ItemManager g_ItemManager;
+void ResetPreparedItemSprites();

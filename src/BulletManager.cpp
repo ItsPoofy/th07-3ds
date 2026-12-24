@@ -1,4 +1,7 @@
 #include <touhou_ctr/SpriteOrder.hpp>
+#if __has_include(<touhou_ctr/BulkMemory.hpp>)
+#include <touhou_ctr/BulkMemory.hpp>
+#endif
 #include <touhou_ctr/LaserGeometry.hpp>
 #include "BulletManager.hpp"
 #include "ctr/Diagnostics.hpp"
@@ -245,7 +248,12 @@ i32 BulletManager::SpawnSingleBullet(EnemyBulletShooter *bulletProps, i32 x, i32
         bullet->pos -= bullet->velocity * 4.0f;
         bullet->prevPos = bullet->pos;
     }
-    memcpy(bullet->payload->commands, bulletProps->commands, sizeof(bullet->payload->commands));
+    // Keep all five commands, including unused instructions, byte-exact.
+    static_assert(alignof(BulletCommand)>=4 && offsetof(BulletPayload,commands)%4==0 &&
+                  offsetof(EnemyBulletShooter,commands)%4==0);
+    TouhouCtr::CopyAnimationWords<sizeof(bullet->payload->commands)>(
+        reinterpret_cast<unsigned char*>(bullet->payload->commands),
+        reinterpret_cast<const unsigned char*>(bulletProps->commands));
     bullet->moreFlags = bulletProps->flags;
     bullet->exFlags = 0;
     bullet->curCmdIdx = 0;
@@ -400,7 +408,11 @@ void BulletManager::RemoveAllBullets(i32 itemState)
                 g_ItemManager.SpawnItem(&bullet->pos, ITEM_CHERRY_SMALL, ITEM_STATE_AUTOCOLLECT);
             }
             ReleaseBullet(bullet);
+#if __has_include(<touhou_ctr/BulkMemory.hpp>)
+            TouhouCtr::ClearObjectBytes(*bullet->payload);
+#else
             memset(bullet->payload, 0, sizeof(BulletPayload));
+#endif
             memset(bullet, 0, sizeof(Bullet));
         }
         else
@@ -522,7 +534,11 @@ void BulletManager::RemoveBulletsInRadius(ZunVec3 *centerPos, f32 radius)
 
         g_ItemManager.SpawnItem(&bullet->pos, ITEM_POINT_BULLET, ITEM_STATE_AUTOCOLLECT);
         ReleaseBullet(bullet);
+#if __has_include(<touhou_ctr/BulkMemory.hpp>)
+        TouhouCtr::ClearObjectBytes(*bullet->payload);
+#else
         memset(bullet->payload, 0, sizeof(BulletPayload));
+#endif
         memset(bullet, 0, sizeof(Bullet));
     });
 }
@@ -1407,12 +1423,14 @@ ZunResult BulletManager::AddedCallback(BulletManager *arg)
             }
         }
     }
+    ResetPreparedItemSprites();
     memset(&g_ItemManager, 0, sizeof(ItemManager));
     return ZUN_SUCCESS;
 }
 
 ZunResult BulletManager::DeletedCallback(BulletManager *arg)
 {
+    ResetPreparedItemSprites();
     if (IsInitialStageLoad())
     {
         g_AnmManager->ReleaseAnm(ANM_FILE_BULLETS_0);

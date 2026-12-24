@@ -1,3 +1,4 @@
+#include "MusicHistory.hpp"
 #include "Renderer.hpp"
 #include "MusicScreen.hpp"
 #include "Display.hpp"
@@ -43,6 +44,8 @@ void Move(int index)
 void Play(int index)
 {
     Move(index);
+    if (!MusicHistory::Heard(tracks[listCursor].path))
+        return;
     selected = listCursor;
     page = 0;
     g_Supervisor.PlayAudio(tracks[selected].path);
@@ -63,7 +66,16 @@ void HandleTap(int x, int y)
     highlight = 8;
     if (pressed != 1)
     {
-        Play(selected + pressed - 1);
+        int index = selected;
+        for (int i = 0; i < Count; ++i)
+        {
+            index = (index + pressed - 1 + Count) % Count;
+            if (MusicHistory::Heard(tracks[index].path))
+            {
+                Play(index);
+                break;
+            }
+        }
     }
     else if (g_SoundPlayer.curBgmIdx < 0)
     {
@@ -137,8 +149,13 @@ void Ctr::MusicScreen::DrawTop(float alpha)
     }
     for (int i = 0; i < Visible; ++i)
     {
-        Row(tracks[first + i].title, 266, 27, 59 + i * 15,
-            first + i == listCursor ? Active : Normal);
+        const auto &track = tracks[first + i];
+        const u32 color = first + i == listCursor ? Active : Normal;
+        const bool known = MusicHistory::Heard(track.path);
+        Row(track.title, known ? 266 : 22, 27, 59 + i * 15, color);
+        if (!known)
+            for (int j = 0; j < 10; ++j)
+                Tile(99, 14, 9, 14, 49 + 9 * j, 59 + i * 15, color);
     }
 }
 void Ctr::MusicScreen::DrawBottom(float alpha)

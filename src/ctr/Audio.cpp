@@ -1,3 +1,4 @@
+#include "MusicHistory.hpp"
 #include "AssetRoot.hpp"
 #include "Diagnostics.hpp"
 #include "AudioAssetFormat.hpp"
@@ -313,6 +314,7 @@ ZunResult SoundPlayer::LoadBGM(i32 index)
         TouhouCtr::Log::Error("Failed to start DSP-ADPCM stream");
         return ZUN_ERROR;
     }
+    MusicHistory::Encounter(fmt.name);
     curBgmIdx = index;
     TouhouCtr::Log::Audio("music %d: %s", int(index), path.c_str());
     return ZUN_SUCCESS;

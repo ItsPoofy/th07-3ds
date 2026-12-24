@@ -34,7 +34,10 @@ jobs:
           gh release download "$TAG" -D binaries -p th07.3dsx -p th07.cia -p TH07-Asset-Converter.exe
           python tools/update_assets.py binaries/TH07-Asset-Converter.exe ui
           python external/Bunbunmaru/package.py updates.json binaries ui update
-          if gh release download "$TAG" -D existing -p bunbunmaru.txt; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            gh release upload "$TAG" update/*.bin --clobber
+            gh release upload "$TAG" update/bunbunmaru.txt --clobber
+          elif gh release download "$TAG" -D existing -p bunbunmaru.txt; then
             cmp existing/bunbunmaru.txt update/bunbunmaru.txt
           else
             gh release upload "$TAG" update/*.bin

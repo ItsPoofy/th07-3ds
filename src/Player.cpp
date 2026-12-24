@@ -399,6 +399,8 @@ i32 ShtData::UpdatePlayerLaser(Player *player, PlayerBullet *bullet)
             player->bombDamageBoxes[i + 96].pos = bullet->posHistory[i];
             player->bombDamageBoxes[i + 96].lifetime = 1;
             player->bombDamageBoxes[i + 96].size = bullet->hitboxSize;
+            // The laser trail uses these damage regions even without a bomb.
+            player->bombDamagePending = true;
         }
     }
     for (i = ARRAY_SIZE_SIGNED(bullet->posHistory) - 1; i > 0; i--)

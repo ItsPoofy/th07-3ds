@@ -282,6 +282,7 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
     i32 startIdx = anmIdx;
     if (!entry)
     {
+        TouhouCtr::Log::Error("Could not read ANM %s (slot %d)", path, startIdx);
         g_GameErrorContext.Fatal("アニメが読み込めません。データが失われてるか壊れています\n");
         return ZUN_ERROR;
     }
@@ -291,10 +292,16 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
         const size_t size = entry->nextOffset ? entry->nextOffset : archiveSize - offset;
         const size_t metadata = entry->hasData ? entry->textureOffset : size;
         if (metadata < sizeof(AnmRawEntry) || metadata > size || size > archiveSize - offset)
+        {
+            TouhouCtr::Log::Error("Invalid ANM entry in %s at offset %zu (slot %d)", path, offset, anmIdx);
             return ZUN_ERROR;
+        }
         auto *copy = static_cast<AnmRawEntry *>(malloc(metadata));
         if (!copy)
+        {
+            TouhouCtr::Log::Error("Could not allocate %zu bytes for ANM %s (slot %d)", metadata, path, anmIdx);
             return ZUN_ERROR;
+        }
         memcpy(copy, entry, metadata);
         auto *image = reinterpret_cast<ZunImageInfoEmbedded *>(reinterpret_cast<u8 *>(entry) + metadata);
         res = LoadAnm(anmIdx, copy, spriteIdxOffset, 1, image);
@@ -302,6 +309,7 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
             free(copy);
         if (res < 0)
         {
+            TouhouCtr::Log::Error("Could not load ANM %s at offset %zu (slot %d)", path, offset, anmIdx);
             this->anmFiles[startIdx].childCount = anmIdx - startIdx;
             return res;
         }
