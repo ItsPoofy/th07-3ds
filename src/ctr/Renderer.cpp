@@ -263,11 +263,6 @@ void Renderer::FlushClear()
         frames.NoteSplit();
     }
     C3D_RenderTargetClear(target, (C3D_ClearBits)pendingBits, pendingColor, pendingDepth);
-    if (auto *other = TouhouCtr::stereo.World(); other && gameplay && !gameplayUi)
-    {
-        C3D_RenderTargetClear(other, (C3D_ClearBits)pendingBits, pendingColor, pendingDepth);
-        frames.NoteEntry();
-    }
     pendingBits = 0;
     frames.NoteEntry();
 }
@@ -345,7 +340,8 @@ void Renderer::Apply(bool screen, bool textured)
         const auto y = TouhouCtr::RasterizeAxis(480 - v.y - v.height, v.height, scale, 1);
         const int left = x.origin + (gameplayUi ? UiLeft : 0);
         pipeline.state.SetViewport(left, y.origin, x.extent, y.extent);
-        pipeline.state.SetScissor(left, y.origin, left + x.extent, y.origin + y.extent);
+        pipeline.state.SetScissor(left, y.origin, left + x.extent,
+            gameplay && !gameplayUi && TouhouCtr::stereo.Enabled() ? std::min(256, y.origin + y.extent) : y.origin + y.extent);
         ZunMatrix m;
         if (screen)
         {
@@ -428,7 +424,7 @@ void Renderer::DrawQuads(u32 count)
     Apply(true, true);
     auto submit = [&] { pipeline.quads.Draw(batchStart, count); };
     if (gameplay && !gameplayUi)
-        TouhouCtr::stereo.Submit(target, clip, 0, viewport.width * worldScale * .5f, submit);
+        TouhouCtr::stereo.Submit(pipeline.state, clip, 0, viewport.width * worldScale * .5f, submit);
     else
         submit();
     TouhouCtr::Profiler::CountDraw(count * 4, textureBound);
@@ -440,7 +436,7 @@ void Renderer::FlushStageQuads()
         return;
     auto submit = [&] { pipeline.quads.Draw(stageFirst, stageCount); };
     if (gameplay && !gameplayUi)
-        TouhouCtr::stereo.Submit(target, clip, 30, viewport.width * worldScale * .5f, submit);
+        TouhouCtr::stereo.Submit(pipeline.state, clip, 30, viewport.width * worldScale * .5f, submit);
     else
         submit();
     TouhouCtr::Profiler::CountDraw(stageCount * 4, textureBound);
@@ -547,7 +543,7 @@ void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, 
     }
     auto submit = [&] { pipeline.quads.DrawArrays(primitive, unsigned(out - pipeline.Arena()), size); };
     if (gameplay && !gameplayUi)
-        TouhouCtr::stereo.Submit(target, clip, !screen && matrices[MATRIX_PROJECTION].m[3][2] < -30 ? 30 : 0,
+        TouhouCtr::stereo.Submit(pipeline.state, clip, !screen && matrices[MATRIX_PROJECTION].m[3][2] < -30 ? 30 : 0,
                                  viewport.width * worldScale * .5f, submit);
     else
         submit();

@@ -43,14 +43,20 @@ cmake --build ../th07-integrated
 
 The resulting `th07-integrated.3dsx` contains game data. Keep it private.
 
-## Converter resources for the CIA
+## Converter resources
 
 Install the 3DS JPEG, PNG and zlib portlibs. CMake fetches OpenDSP. For an offline build, set `FETCHCONTENT_SOURCE_DIR_OPENDSP` to the matching checkout.
 
-Run the desktop converter on the original Japanese game files first. Use its freshly generated assets folder to build the conversion index, audio parameters and supplemental resources. From the repository root, run this command before packaging the CIA.
+Run the desktop converter on the original Japanese game files first. Use its freshly generated assets folder to build the conversion index, audio parameters and supplemental resources. From the repository root, run this command before compiling the game.
 
 ```sh
 python external/Prismriver/cmake/converter_resources.py 7 tools ORIGINAL_GAME_DIRECTORY CONVERTED_ASSETS_DIRECTORY build/converter/converter.bin
 ```
 
-Use the same build directory for the CIA packager. The console checks each input against this index and verifies the converted files before moving the originals. Rebuild the index whenever the asset format or converter output changes.
+Run the following command from the game repository to prepare the download and record its size and SHA-256 in `updates.json`. Rebuild the game after changing the download.
+
+```sh
+python external/Prismriver/cmake/package_converter.py build/converter
+```
+
+Upload `build/th07-converter.bin` to the same release as the CIA and 3DSX. Both builds verify the download before conversion.

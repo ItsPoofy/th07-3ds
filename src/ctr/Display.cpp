@@ -116,8 +116,10 @@ bool Initialize(const char *launchPath)
         TouhouCtr::Log::Error("Assets are missing or outdated");
         gfxInitDefault();
         consoleInit(GFX_BOTTOM, nullptr);
-        printf("Touhou 7 for the 3DS\n\nAssets are missing or outdated.\n\nRun TH07 Asset Converter on your PC.\nCopy "
-               "its assets folder to:\n\n sd:/3ds/th07/assets/\n\nPress START to exit.\n");
+        printf("Touhou 7 for the 3DS\n\nAssets are missing or outdated.\n\n"
+               "Copy th07.dat and thbgm.dat\ninto an empty /3ds/th07/assets/\n"
+               "folder.\n"
+               "Restart with Wi-Fi to convert.\n\nPress START to exit.\n");
         while (aptMainLoop())
         {
             hidScanInput();
@@ -266,7 +268,7 @@ bool LoadMenuArt()
 bool InitDisplay()
 {
     active = true;
-    top = TouhouCtr::stereo.Initialize(256);
+    top = TouhouCtr::stereo.Initialize();
     bottom = TouhouCtr::CreateScreenTarget(GFX_BOTTOM);
     if (!top || !bottom || !C3D_TexInit(&sheet, 1024, 512, GPU_RGBA8))
     {
