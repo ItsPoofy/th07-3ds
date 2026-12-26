@@ -4,18 +4,5 @@
   "version": "1.2.0",
   "format": 10,
   "title": "0x000400000f707000",
-  "assets": [
-    "menu.bin",
-    "diagnostics.bin",
-    "records.bin",
-    "selection.bin",
-    "practice.bin",
-    "postgame.bin",
-    "en/menu.bin",
-    "en/records.bin",
-    "en/selection.bin",
-    "en/practice.bin",
-    "en/postgame.bin",
-    "spell-hud.bin"
-  ]
+  "assets": []
 }

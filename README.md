@@ -70,7 +70,7 @@ Choose how to launch the game.
 
 When upgrading from 1.1.0 or earlier, install the new CIA or 3DSX manually and [convert your original files again](#installation) for the updated settings menu. Replace only `/3ds/th07/assets/` and keep your saves and replays.
 
-Open **Option > Check for Updates** and press A to install. The updater downloads the `.bin` files and `bunbunmaru.txt` automatically. If a download stops, check again to resume it.
+Open **Option > Check for Updates** and press A to install. If a download stops, check again to resume it.
 
 ## Controls
 
