@@ -6,17 +6,18 @@ Touhou 7 for the 3DS is a port of **Touhou Youyoumu ~ Perfect Cherry Blossom** f
 
 ## Features
 
-- Adjust stage depth with the 3D slider.
-- Turn on **Catch Up** to recover lost time when frames run late.
-- Choose whether to apply fixes for original gameplay bugs.
-- Use Custom Practice to practice at any specific point in a stage.
-- Use original or new player sprites.
-- Remap controls and set shooting and focus to toggle.
-- Use the Point of Collection at any power level or only at full power.
-- Show circular boss health bars, a focus hitbox indicator, rank and frame rate.
-- Play in Japanese or English.
+- Custom Practice
+- 3D stereoscopic mode
+- Enlarged playfield layouts
+- Sidebar lives and bombs
+- Circular boss health bars
+- Modern player sprites
+- English menus and dialogue
 
-See [new features and settings](docs/features.md).
+[New features and settings](docs/features.md)
+
+> [!IMPORTANT]
+> Fixes for bugs in the original game can cause replays recorded on the 3DS to desync on PC. Turn **Gameplay Bug Fixes** off before recording for PC. The port automatically disables these fixes when playing original PC replays. See [New features](docs/features.md#gameplay-bug-fixes) for the full list.
 
 ## Screenshots
 
@@ -41,17 +42,17 @@ Screenshots taken in Azahar.
 
 ### Drag and drop (CIA)
 
-Install `th07.cia` from the [latest release](https://github.com/ItsPoofy/th07-3ds/releases/latest) or scan the release QR code with FBI. Conversion on the 3DS may take much longer than [conversion on Windows](#convert-on-windows). Keep the console connected to power.
+Install `th07.cia` from the [latest release](https://github.com/ItsPoofy/th07-3ds/releases/latest) or scan the release QR code with FBI. The CIA can convert the files without a PC. This may take much longer than [conversion on Windows](#convert-on-windows-optional).
 
 Drag the original files into an empty `/3ds/th07/assets/` folder on the SD card. Copy `th07.dat` and `thbgm.dat` directly into that folder.
 
 Launch the game and press **A** to convert.
 
-After verification, the game moves the original files to `/3ds/th07/backup/`. Press **A** to keep them or **X** twice to delete them. Keep a copy on your PC.
+After verification, the game moves the original files to `/3ds/th07/backup/`. Press **A** to keep them or **X** twice to delete them.
 
 [OpenDSP](https://github.com/Cellenseres/OpenDSP) supplies the audio firmware.
 
-### Convert on Windows
+### Convert on Windows (optional)
 
 1. Download `TH07-Asset-Converter.exe` and either `th07.3dsx` or `th07.cia` from the [latest release](https://github.com/ItsPoofy/th07-3ds/releases/latest). Put the converter in a writable folder on your PC, separate from the game folder.
 2. Run it and select the folder containing `th07.dat` and `thbgm.dat`.
