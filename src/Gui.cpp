@@ -905,7 +905,9 @@ ZunResult GuiImpl::RunMsg()
     {
         this->msg.timer = (u32)this->msg.curInstr->time;
     }
-    if (g_Player.borderState != BORDER_NONE)
+    if (g_Player.borderState != BORDER_NONE &&
+        (!g_GameManager.gameplayBugFixes ||
+         (g_Player.playerState != PLAYER_STATE_DEAD && g_Player.playerState != PLAYER_STATE_SPAWNING)))
     {
         g_Player.BreakBorderNaturally();
     }
@@ -1100,6 +1102,13 @@ ZunResult GuiImpl::RunMsg()
         case MSG_NEXT_LEVEL:
             g_Supervisor.checkTiming = FALSE;
             g_GameManager.globals->guiScore = g_GameManager.globals->score;
+            // Custom practice uses its own completion and repeat flow. It must
+            // not enter the retail practice results and save configured scores.
+            if (Ctr::Training::running)
+            {
+                Ctr::Training::Complete();
+                goto SKIP_TIME_INCREMENT;
+            }
             if (g_GameManager.practice)
             {
                 g_GameManager.globals->guiScore = g_GameManager.globals->score;

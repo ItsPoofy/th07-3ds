@@ -2259,13 +2259,17 @@ void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 
     }
 
 
+    this->Flush();
     g_Supervisor.gfxDevice->BindTexture(this->surfaceTextures[surfaceIdx]);
+    g_Supervisor.gfxDevice->SetTextureArg(TEX_ARG_DIFFUSE);
 
     VertexTex1DiffuseXyzrhw vertices[4];
-    f32 width = (f32)this->surfaceSourceInfo[surfaceIdx].width;
-    f32 height = (f32)this->surfaceSourceInfo[surfaceIdx].height;
+    const f32 sourceWidth = (f32)this->surfaceSourceInfo[surfaceIdx].width;
+    const f32 sourceHeight = (f32)this->surfaceSourceInfo[surfaceIdx].height;
+    const f32 width = sourceWidth - left;
+    const f32 height = sourceHeight - top;
 
-    if (width == 800 && height == 480)
+    if (sourceWidth == 800 && sourceHeight == 480)
     {
         static_cast<Ctr::Renderer *>(g_Supervisor.gfxDevice)->BeginWideMenu();
         x -= 80;
@@ -2289,15 +2293,24 @@ void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 
     vertices[0].diffuse.color = vertices[1].diffuse.color = vertices[2].diffuse.color =
         vertices[3].diffuse.color = 0xFFFFFFFF;
 
+    // The original copies into an XRGB backbuffer, independent of sprite state.
     g_Supervisor.gfxDevice->SetDepthMask(false);
+    g_Supervisor.gfxDevice->Disable(CAPS_DEPTH_TEST);
     g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
-    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
+    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_DISABLE);
     g_Supervisor.gfxDevice->Disable(CAPS_ALPHA_TEST);
     g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, vertices,
                                             sizeof(VertexTex1DiffuseXyzrhw));
     g_Supervisor.gfxDevice->Enable(CAPS_ALPHA_TEST);
+    if (!g_Supervisor.cfg.disableZBuffer)
+        g_Supervisor.gfxDevice->Enable(CAPS_DEPTH_TEST);
+    this->SetTexture(0);
+    this->SetSprite(nullptr);
+    this->SetVertexShader(255);
+    this->SetColorOp(255);
     this->SetBlendMode(255);
+    this->SetZWriteDisable(255);
 }
 
 void AnmManager::DrawEndingRect(i32 surfaceIdx, f32 rectX, f32 rectY, f32 rectLeft, f32 rectTop,
@@ -2309,7 +2322,9 @@ void AnmManager::DrawEndingRect(i32 surfaceIdx, f32 rectX, f32 rectY, f32 rectLe
     }
 
 
+    this->Flush();
     g_Supervisor.gfxDevice->BindTexture(this->surfaceTextures[surfaceIdx]);
+    g_Supervisor.gfxDevice->SetTextureArg(TEX_ARG_DIFFUSE);
 
     VertexTex1DiffuseXyzrhw vertices[4];
     f32 drawWidth = width;
@@ -2334,13 +2349,24 @@ void AnmManager::DrawEndingRect(i32 surfaceIdx, f32 rectX, f32 rectY, f32 rectLe
     vertices[0].diffuse.color = vertices[1].diffuse.color = vertices[2].diffuse.color =
         vertices[3].diffuse.color = 0xFFFFFFFF;
 
+    // The original copies into an XRGB backbuffer, independent of sprite state.
     g_Supervisor.gfxDevice->SetDepthMask(false);
+    g_Supervisor.gfxDevice->Disable(CAPS_DEPTH_TEST);
     g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
-    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
+    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_DISABLE);
+    g_Supervisor.gfxDevice->Disable(CAPS_ALPHA_TEST);
     g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, vertices,
                                             sizeof(VertexTex1DiffuseXyzrhw));
+    g_Supervisor.gfxDevice->Enable(CAPS_ALPHA_TEST);
+    if (!g_Supervisor.cfg.disableZBuffer)
+        g_Supervisor.gfxDevice->Enable(CAPS_DEPTH_TEST);
+    this->SetTexture(0);
+    this->SetSprite(nullptr);
+    this->SetVertexShader(255);
+    this->SetColorOp(255);
     this->SetBlendMode(255);
+    this->SetZWriteDisable(255);
 }
 
 void AnmManager::TakeScreenshot(i32 textureId, i32 srcLeft, i32 srcTop, i32 srcWidth, i32 srcHeight,

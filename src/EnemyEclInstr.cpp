@@ -490,8 +490,13 @@ void EnemyEclInstr::ExInsEffect1eAccel(Enemy *enemy, EclRawInstr *instr)
 
 void EnemyEclInstr::ExInsYoumuSetGameSpeed(Enemy *enemy, EclRawInstr *instr)
 {
-    (void)enemy;
-
+    // The final death sequence normally restores speed within 360 ticks.
+    const int stage = g_GameManager.currentStage;
+    const int sub = enemy->currentContext.subId;
+    if (g_GameManager.gameplayBugFixes &&
+        ((stage == STAGE6 && sub == 73) || (stage == EXTRASTAGE && sub == 125) ||
+         (stage == PHANTASMSTAGE && sub == 135)))
+        g_GameManager.finalSlowdownTicks = 480;
 
     g_Supervisor.effectiveFramerateMultiplier = 1.0f / (f32)instr->args[1].i;
     g_Stage.spellcardVms[0].pendingInterrupt = 2;
@@ -516,10 +521,12 @@ void EnemyEclInstr::ExInsYoumuSetGameSpeed(Enemy *enemy, EclRawInstr *instr)
 void EnemyEclInstr::ExInsYoumuRestoreGameSpeed(Enemy *enemy, EclRawInstr *instr)
 {
     (void)enemy;
+    RestoreGameSpeed(1.0f / (f32)instr->args[1].i < 1.0f);
+}
 
-    f32 fps;
-
-    fps = 1.0f / g_Supervisor.effectiveFramerateMultiplier;
+void EnemyEclInstr::RestoreGameSpeed(bool forceIntegerTimer)
+{
+    const f32 fps = 1.0f / g_Supervisor.effectiveFramerateMultiplier;
     g_BulletManager.ForEachScriptBullet([&](Bullet *bullet, unsigned) {
         if (bullet->state == BULLET_INACTIVE)
         {
@@ -534,8 +541,8 @@ void EnemyEclInstr::ExInsYoumuRestoreGameSpeed(Enemy *enemy, EclRawInstr *instr)
                                             bullet->payload->sprites.spriteBullet.baseSpriteIdx);
         }
     });
-    g_Supervisor.effectiveFramerateMultiplier = 1.0f / (f32)instr->args[1].i;
-    if (g_Supervisor.effectiveFramerateMultiplier < 1.0f)
+    g_GameManager.finalSlowdownTicks = 0;
+    if (forceIntegerTimer)
     {
         g_Supervisor.forceIntegerTimer = 1;
     }

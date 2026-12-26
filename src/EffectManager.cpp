@@ -628,39 +628,17 @@ u32 EffectManager::OnUpdate(EffectManager *arg)
 
 u32 EffectManager::OnDraw(EffectManager *arg)
 {
-    auto sortAndDraw = [](Effect *layerHead, bool isBillboard) {
-        struct DrawEntry
-        {
-            Effect *effect;
-            i32 texture;
-        };
-        DrawEntry active[ARRAY_SIZE_SIGNED(g_EffectManager.effects)];
-        i32 count = 0;
-        Effect *effect = layerHead->next;
-        while (effect)
+    auto drawLayer = [](Effect *layerHead, bool isBillboard) {
+        // Retail draws each linked layer in pool order. Reordering translucent
+        // sprites by texture changes their overlap; batch adjacent sprites only.
+        ParticleStream stream;
+        for (Effect *effect = layerHead->next; effect; effect = effect->next)
         {
             // The 3DS overlay replaces the player's focus sprite, not its simulation.
             if (effect == &g_EffectManager.effects[MAX_NORMAL_EFFECTS + 2] && effect->effectId == 24)
-            {
-                effect = effect->next;
                 continue;
-            }
-            const auto *sprite = effect->vm.sprite;
-            active[count++] = {effect, sprite ? sprite->sourceFileIndex : -1};
-            effect = effect->next;
-        }
-
-        // Cache texture keys without changing the sort's ordering of equal-key effects.
-        std::sort(active, active + count, [](const DrawEntry &a, const DrawEntry &b) {
-            return a.texture < b.texture;
-        });
-
-        ParticleStream stream;
-        for (i32 i = 0; i < count; ++i)
-        {
-            auto *entry = active[i].effect;
-            auto &vm = entry->vm;
-            vm.pos = entry->prevPos.Lerp(entry->pos, g_RenderAlpha);
+            auto &vm = effect->vm;
+            vm.pos = effect->prevPos.Lerp(effect->pos, g_RenderAlpha);
             if (isBillboard)
             {
                 g_AnmManager->DrawBillboard(&vm);
@@ -673,9 +651,9 @@ u32 EffectManager::OnDraw(EffectManager *arg)
         stream.Flush();
     };
 
-    sortAndDraw(&arg->layer0, false);
-    sortAndDraw(&arg->layer2, true);
-    sortAndDraw(&arg->layer3, false);
+    drawLayer(&arg->layer0, false);
+    drawLayer(&arg->layer2, true);
+    drawLayer(&arg->layer3, false);
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 

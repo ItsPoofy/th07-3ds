@@ -286,6 +286,15 @@ void Start()
             g_EnemyManager.timelines[i].timelineTime = start.frame;
         }
     }
+    // Apply the configured gauge after the practice warp sets the player state.
+    // A full gauge queues the normal border during spawn, or activates it
+    // immediately for an already-alive player.
+    if (game.cherryPlus >= g.cherryStart + 50000)
+    {
+        game.cherryPlus = g.cherryStart + 50000;
+        if (g_Player.borderState != BORDER_ACTIVE)
+            g_Player.ActivateBorder();
+    }
     // Skipping the stage dialogue also bypasses its portrait, drops and background setup.
     const bool directBoss = setup.section >= 0 && sections[setup.section].encounter == 2 &&
                             (v[Skip] || sections[setup.section].dialogue < 0);
@@ -430,8 +439,18 @@ void Tick()
         else
         {
             auto *enemy = g_EnemyManager.bosses[0];
-            int timer = enemy && enemy->timerCallbackThreshold >= 0 ? enemy->timer.current : -1;
-            done = seenAttack && (spell || (timer >= 0 && timer < previousTimer));
+            const int timer = enemy && enemy->timerCallbackThreshold >= 0 ? enemy->timer.current : -1;
+            // Stages 4-6 reset timers while warping through earlier attacks. Wait for
+            // a spell or boss exit, except when the sisters go straight to Nonspell 2.
+            const auto &section = sections[setup.section];
+            const bool scriptedWarp = section.stage >= 4 && section.stage <= 6;
+            const bool firstPrismriver = section.stage == 4 && section.encounter == 2 &&
+                                         section.dialogue >= 0;
+            constexpr int prismriverSecondNonspellTimeout = 46;
+            const bool nextNonspell = firstPrismriver && timer >= 0 &&
+                                      enemy->timerCallbackSub == prismriverSecondNonspellTimeout;
+            const bool timerReset = !scriptedWarp && timer >= 0 && timer < previousTimer;
+            done = seenAttack && (spell || nextNonspell || timerReset);
             if (timer > 0)
             {
                 seenAttack = true;

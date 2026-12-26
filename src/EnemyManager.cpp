@@ -639,7 +639,29 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
         bool eclFailed;
         {
             TouhouCtr::Profiler::SectionScope timing(Ctr::Diagnostics::Section::EnemyScripts);
-            eclFailed = g_EclManager.RunEcl(enemy) == ZUN_ERROR;
+            const int stage = g_GameManager.currentStage;
+            const int sub = enemy->currentContext.subId;
+            // The two manji helpers have protected lasers and can enqueue a
+            // new set after the boss has already cancelled the old set.
+            const bool cancelledManji = g_GameManager.gameplayBugFixes && enemy->life <= 0 &&
+                ((stage == EXTRASTAGE && (sub == 104 || sub == 105)) ||
+                 (stage == PHANTASMSTAGE && (sub == 107 || sub == 108)));
+            if (cancelledManji)
+            {
+                for (auto *laser : enemy->lasers)
+                {
+                    if (!laser || !laser->isInUse || (laser->flags & 4) == 0)
+                        continue;
+                    if (laser->state < LASER_DESPAWNING)
+                    {
+                        laser->state = LASER_DESPAWNING;
+                        laser->timer = 0;
+                        laser->width = laser->targetWidth;
+                    }
+                    laser->hitboxEndTime = 0;
+                }
+            }
+            eclFailed = !cancelledManji && g_EclManager.RunEcl(enemy) == ZUN_ERROR;
         }
         if (eclFailed)
         {
@@ -725,6 +747,12 @@ u32 EnemyManager::OnUpdate(EnemyManager *arg)
         }
         collisionOut = 0;
         playedDamageSound = 0;
+        // The stage-four shared health script reads lastDamage once per
+        // sister each tick. Hidden sisters must not repeat their last hit.
+        if (g_GameManager.gameplayBugFixes && g_GameManager.currentStage == STAGE4 &&
+            enemy->isBoss && enemy->bossId >= 1 && enemy->bossId <= 3 &&
+            (enemy->hasNoCollision || enemy->invisibleOnBomb))
+            enemy->lastDamage = 0;
         if (!enemy->hasNoCollision && !enemy->invisibleOnBomb)
         {
             if (enemy->canDie && enemy->hasContactHitbox)

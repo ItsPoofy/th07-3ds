@@ -38,6 +38,7 @@ struct StageReplayData
     {
         return (unused_28 & 0xff00ffffu) == ('R' | (1 << 8));
     }
+    static constexpr unsigned GameplayBugFixesFlag = 1u << 4;
     static constexpr i32 AlwaysCollect = 0x37434f50; // POC7
     ReplayDataInput replayInputs[115189];
 };

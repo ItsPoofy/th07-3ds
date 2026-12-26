@@ -40,6 +40,15 @@ std::atomic_bool quit = false;
 void Pump();
 void ReleaseStoppedBuffers();
 void StopWorker();
+// A cached or newly decoded sample is installed through the same lock path.
+void InstallSample(int id, const Sample &sample, float gain)
+{
+    if (worker)
+        LightLock_Lock(&effectLock);
+    CtrSfxMixer::SetEffect(id, sample.pcm.data(), sample.pcm.size() / sample.channels, sample.channels, gain);
+    if (worker)
+        LightLock_Unlock(&effectLock);
+}
 void MixThread(void *)
 {
     while (!quit.load(std::memory_order_acquire))
@@ -137,11 +146,7 @@ bool CtrSfx::Load(int id, const char *filename, float gain)
     for (const auto &sample : samples)
         if (sample.path == filename)
         {
-            if (worker)
-                LightLock_Lock(&effectLock);
-            CtrSfxMixer::SetEffect(id, sample.pcm.data(), sample.pcm.size() / sample.channels, sample.channels, gain);
-            if (worker)
-                LightLock_Unlock(&effectLock);
+            InstallSample(id, sample, gain);
             return true;
         }
     FILE *file = fopen(filename, "rb");
@@ -154,19 +159,14 @@ bool CtrSfx::Load(int id, const char *filename, float gain)
     {
         pcm.resize(size_t(header.frames) * header.channels);
         const size_t bytes = pcm.size() * sizeof(int16_t);
-        ok = fread(pcm.data(), 1, bytes, file) == bytes;
+        ok = fread(pcm.data(), 1, bytes, file) == bytes && fgetc(file) == EOF && !ferror(file);
     }
     fclose(file);
     if (!ok)
         return false;
-    CtrSfxMixer::PreparePcm(pcm, header.rate, header.channels);
     samples.push_back({filename, std::move(pcm), header.channels});
     const auto &sample = samples.back();
-    if (worker)
-        LightLock_Lock(&effectLock);
-    CtrSfxMixer::SetEffect(id, sample.pcm.data(), sample.pcm.size() / sample.channels, sample.channels, gain);
-    if (worker)
-        LightLock_Unlock(&effectLock);
+    InstallSample(id, sample, gain);
     return true;
 }
 void CtrSfx::Request(int id)

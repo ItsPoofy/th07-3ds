@@ -161,15 +161,15 @@ constexpr const char *mainRows[] = {"Start", "Extra Start", "Practice Start", "R
                                     "Score", "Music Room", "Option"};
 constexpr const char *options[] = {"Gameplay", "Controls",    "Display",          "Audio",
                                    "Content",  "Diagnostics", "Check for Updates"};
-constexpr const char *content[] = {"Language", "Player Sprites", "Reset Defaults", "Back"};
-constexpr const char *gameplay[] = {"Player", "SlowMode", "PoC", "Catch Up", "Back"};
-constexpr const char *controls[] = {"Toggle Fire", "Toggle Focus", "Key Config", "Back"};
+constexpr const char *content[] = {"Language", "Player Sprites", "Reset Defaults"};
+constexpr const char *gameplay[] = {"Player", "SlowMode", "PoC", "Catch Up", "Gameplay Bug Fixes"};
+constexpr const char *controls[] = {"Toggle Fire", "Toggle Focus", "Key Config"};
 constexpr const char *display[] = {"Screen Mode", "Focus Hitbox", "Quick Info", "Boss Bar",
-                                   "FPS Counter", "Rank Display", "Back"};
-constexpr const char *audio[] = {"BGM", "SFX", "Sound Effect", "Allow 200%", "Back"};
-constexpr const char *diagnostics[] = {"Performance Log", "Error Log", "Startup Log", "Lifecycle Log", "Scene Log", "Frame Log", "GPU Log", "Texture Log", "Memory Log", "Audio Log", "Input Log", "Replay Log", "Timing Log", "Back"};
-static_assert(std::size(diagnostics) == 2 + unsigned(TouhouCtr::Log::Category::Count));
-constexpr const char *bindings[] = {"key:Shot", "key:Bomb", "key:Slow", "key:Pause", "key:Skip", "key:Back"};
+                                   "FPS Counter", "Rank Display"};
+constexpr const char *audio[] = {"BGM", "SFX", "Sound Effect", "Allow 200%"};
+constexpr const char *diagnostics[] = {"Performance Log", "Error Log", "Startup Log", "Lifecycle Log", "Scene Log", "Frame Log", "GPU Log", "Texture Log", "Memory Log", "Audio Log", "Input Log", "Replay Log", "Timing Log"};
+static_assert(std::size(diagnostics) == 1 + unsigned(TouhouCtr::Log::Category::Count));
+constexpr const char *bindings[] = {"key:Shot", "key:Bomb", "key:Slow", "key:Pause", "key:Skip"};
 constexpr std::span<const char *const> rows[] = {mainRows, options, gameplay, controls, display,
                                                  audio,    content, diagnostics, bindings};
 constexpr const char *modes[] = {"Top", "Original", "Top Alt"};
@@ -224,7 +224,7 @@ void TouchRow(int x, int y)
         return;
     }
     const bool adjustable = page >= Gameplay && page <= Diagnostics && !(page == Content && row == 2) &&
-                            row + 1 < int(rows[page].size()) && !(page == Controls && row == 2);
+                            !(page == Controls && row == 2);
     if (adjustable && x < 160)
     {
         buttons |= TH_BUTTON_LEFT;
@@ -253,10 +253,6 @@ const char *Switch(bool enabled)
 }
 const char *Value(Page panel, int cursor, int row)
 {
-    if (row == int(rows[panel].size()) - 1)
-    {
-        return nullptr;
-    }
     switch (panel)
     {
     case Content:
@@ -264,6 +260,8 @@ const char *Value(Page panel, int cursor, int row)
             return settings.english ? "English" : "日本語";
         return row == 1 ? (settings.newSprites ? "New" : "OG") : nullptr;
     case Gameplay:
+        if (row == 4)
+            return Switch(settings.gameplayBugFixes);
         if (row == 3)
             return Switch(settings.catchUp);
         if (row == 2)
@@ -311,8 +309,16 @@ const char *Value(Page panel, int cursor, int row)
     }
     return nullptr;
 }
+bool DisplayDisabled(Page view, int row)
+{
+    // Focus hitbox, quick info, boss bar and the bottom HUD rank readout.
+    return view == Display && settings.mode == Original && ((row >= 1 && row <= 3) || row == 5);
+}
+
 void Adjust(int row, int direction)
 {
+    if (DisplayDisabled(page, row))
+        return;
     auto &cfg = g_Supervisor.cfg;
     switch (page)
     {
@@ -340,6 +346,10 @@ void Adjust(int row, int direction)
         else if (row == 3)
         {
             settings.catchUp ^= 1;
+        }
+        else if (row == 4)
+        {
+            settings.gameplayBugFixes ^= 1;
         }
         break;
     case Controls:
@@ -429,6 +439,7 @@ void LoadSettings()
             }
             stored.english = stored.english == 1;
             stored.newSprites = stored.newSprites == 1;
+            stored.gameplayBugFixes = bytes <= offsetof(Settings, gameplayBugFixes) || stored.gameplayBugFixes != 0;
             settings = stored;
         }
         fclose(file);
@@ -544,8 +555,11 @@ void CloseTitle()
     visible = false;
 }
 
+static bool preloadSelection;
+
 void ResetTitle()
 {
+    preloadSelection = true;
     CloseTitle();
     current = {};
     previous = {};
@@ -561,6 +575,12 @@ void ResetTitle()
 bool WaitForStart(MainMenu &menu)
 {
     titleMenu = &menu;
+    // Wait for the first title frame to retire the startup textures.
+    if (preloadSelection && menu.vms)
+    {
+        preloadSelection = false;
+        Selection::LoadArt();
+    }
     if (!waitingForStart)
     {
         return false;
@@ -668,7 +688,7 @@ void UpdateOptions(MainMenu &menu)
         Bunbunmaru::Check();
         return;
     }
-    if (back || (select && row == count - 1))
+    if (back)
     {
         if (page == Options)
         {
@@ -678,7 +698,7 @@ void UpdateOptions(MainMenu &menu)
                 Selection::Close();
                 AsciiManager::DeletedCallback(&g_AsciiManager);
                 if (AsciiManager::AddedCallback(&g_AsciiManager) != ZUN_SUCCESS ||
-                    !LoadTitleArt() || !LoadMenuArt() || !Records::ReloadArt())
+                    !LoadTitleArt() || !LoadMenuArt() || !Records::ReloadArt() || !Selection::LoadArt())
                 {
                     TouhouCtr::Log::Error("Failed to reload localized menu art");
                     g_Supervisor.curState = SUPERVISOR_STATE_EXIT_ERROR;
@@ -702,7 +722,7 @@ void UpdateOptions(MainMenu &menu)
         g_SoundPlayer.PlaySoundByIdx(SOUND_BACK, 0);
         return;
     }
-    if (row == count - 1)
+    if (page == Options && row == count - 1)
     {
         return;
     }
@@ -806,7 +826,7 @@ static void DrawPanel(Panel panel, int slide, unsigned opacity, int elapsed, int
     }
     for (int i = first; i < count; ++i)
     {
-        const bool disabled = view == Main && i == 1 && locked;
+        const bool disabled = (view == Main && i == 1 && locked) || DisplayDisabled(view, i);
         const bool selected = cursor == i && !disabled;
         // TH07 title01.anm uses white faces at full and 8/15 alpha.
         unsigned alpha = selected ? opacity : opacity * 8 / 15;
@@ -835,7 +855,7 @@ static void DrawPanel(Panel panel, int slide, unsigned opacity, int elapsed, int
             }
             else
             {
-                Label(value, right, y, selected, false, 2, alpha);
+                Label(value, right, y, selected, disabled, 2, alpha);
             }
         }
         if (view == Gameplay && i == 0)

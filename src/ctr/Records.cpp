@@ -936,6 +936,7 @@ void OpenTitlePanel(bool music)
     }
     if (music && !MusicScreen::Prepare())
     {
+        Selection::LoadArt();
         TouhouCtr::Log::Error("Music Room load failed, linear free %lu KiB",
                               static_cast<unsigned long>(linearSpaceFree() / 1024));
         return;
@@ -972,6 +973,7 @@ bool UpdateTitlePanel(MainMenu &menu)
             {
                 static_cast<Renderer *>(g_Supervisor.gfxDevice)->Finish();
                 MusicScreen::Release();
+                Selection::LoadArt();
                 g_Supervisor.PlayAudio("bgm/th07_01.mid");
             }
             menu.idleFrames = menu.demoFramesCount = 0;

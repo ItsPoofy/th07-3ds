@@ -1,3 +1,4 @@
+#include <opendsp.h>
 #include "MusicHistory.hpp"
 #include "AssetRoot.hpp"
 #include "Diagnostics.hpp"
@@ -121,7 +122,7 @@ void StreamMusic(void *)
 
 ZunResult SoundPlayer::InitializeSound()
 {
-    if (R_FAILED(ndspInit()))
+    if (R_FAILED(opendspInit()))
     {
         TouhouCtr::Log::Error("DSP unavailable");
         return ZUN_ERROR;
@@ -427,7 +428,7 @@ ZunResult SoundPlayer::Release()
     {
         CtrSfx::StopForDspShutdown();
         ndspChnWaveBufClear(2);
-        ndspExit();
+        opendspExit();
         ndspSetCallback(nullptr, nullptr);
         CtrSfx::ReleaseAfterDspShutdown();
     }

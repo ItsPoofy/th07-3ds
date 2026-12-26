@@ -48,6 +48,7 @@ struct Settings
     u8 performanceLog = 0;
     // TouhouCtr::Log categories, one bit each, low byte first.
     u8 logCategories[2] = {TouhouCtr::Log::DefaultCategories & 0xff, TouhouCtr::Log::DefaultCategories >> 8};
+    u8 gameplayBugFixes = 1;
 };
 extern Settings settings;
 const Settings &EffectiveSettings();

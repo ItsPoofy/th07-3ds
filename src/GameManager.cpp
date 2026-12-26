@@ -1,4 +1,6 @@
 #include "ctr/Training.hpp"
+#include "ctr/Menu.hpp"
+#include "EnemyEclInstr.hpp"
 #include "GameManager.hpp"
 
 #include <cstdio>
@@ -326,6 +328,9 @@ u32 GameManager::OnUpdate(GameManager *arg)
             arg->bulletLagTime = 0;
         }
     }
+    if (arg->finalSlowdownTicks && --arg->finalSlowdownTicks == 0)
+        EnemyEclInstr::RestoreGameSpeed(false);
+
     arg->framesThisStage = arg->framesThisStage + 1;
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
@@ -483,6 +488,11 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     // Player::RegisterChain loads the sprite sheet before replay input starts.
     if (arg->replay && !ReplayManager::PreparePlayback())
         return ZUN_ERROR;
+
+    // Replay stages carry their own rules; a live run latches the title setting.
+    if (arg->replay || g_Supervisor.curState != SUPERVISOR_STATE_NEXT_STAGE)
+        arg->gameplayBugFixes = Ctr::EffectiveSettings().gameplayBugFixes;
+    arg->finalSlowdownTicks = 0;
 
     g_GameWindow.ResetAccumulator();
     g_Supervisor.checkTiming = FALSE;
@@ -797,6 +807,8 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
 ZunResult GameManager::DeletedCallback(GameManager *arg)
 {
     Ctr::Training::Finish();
+    if (arg->finalSlowdownTicks)
+        EnemyEclInstr::RestoreGameSpeed(false);
     g_Supervisor.StopAudio();
     if (g_Supervisor.cfg.musicMode == MUSIC_MIDI && g_Supervisor.midiOutput)
     {

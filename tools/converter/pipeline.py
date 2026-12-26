@@ -14,7 +14,7 @@ from archive import Archive
 from convert_3ds import convert as pack, tile_images
 
 CHARACTERS = ("reimu", "marisa", "sakuya")
-VERSION = b"TH07-3DS assets 9\n"
+VERSION = b"TH07-3DS assets 10\n"
 
 
 def variants(archive, dest, resources):

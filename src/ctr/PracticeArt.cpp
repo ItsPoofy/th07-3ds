@@ -53,7 +53,8 @@ bool Load()
     }
     if (!C3D_TexInit(&texture, 1024, 512, GPU_RGBA4))
     {
-        TouhouCtr::Log::Error("Practice texture allocation failed");
+        TouhouCtr::Log::Error("Practice needs 1024 KiB, linear free %lu KiB",
+                              static_cast<unsigned long>(linearSpaceFree() / 1024));
         return false;
     }
     if (!fread(texture.data, texture.size, 1, file.get()))

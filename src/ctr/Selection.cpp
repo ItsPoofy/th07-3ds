@@ -79,6 +79,9 @@ bool extra, prompt, yes;
 int selectedMode, priorLevel, levelFrame = MenuFrames;
 constexpr int TurnFrames = 8;
 int promptFrame;
+bool closingPracticePrompt, acceptPracticePrompt;
+int practicePromptCloseFrame;
+float practicePromptCloseOpacity;
 float titleOpacity;
 
 float Ease(int tick, int duration)
@@ -259,8 +262,10 @@ bool ArtLoaded()
     return atlas.data != nullptr;
 }
 
-static bool LoadArt()
+bool LoadArt()
 {
+    if (ArtLoaded())
+        return true;
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_LOCALIZED("selection.bin"), "rb"),
                                                   fclose);
     if (!file)
@@ -281,7 +286,8 @@ static bool LoadArt()
     }
     if (!C3D_TexInit(&atlas, 1024, 512, GPU_RGBA4))
     {
-        TouhouCtr::Log::Error("Selection texture allocation failed");
+        TouhouCtr::Log::Error("Selection needs 1024 KiB, linear free %lu KiB",
+                              static_cast<unsigned long>(linearSpaceFree() / 1024));
         return false;
     }
     if (fread(atlas.data, atlas.size, 1, file.get()) != 1)
@@ -311,7 +317,7 @@ void Close()
     page = previous = None;
     titleOpacity = 0;
     touched = -1;
-    prompt = false;
+    prompt = closingPracticePrompt = false;
 }
 
 bool Active()
@@ -358,7 +364,7 @@ bool Capture(MainMenu &menu)
         {
             turn = MenuFrames;
         }
-        prompt = false;
+        prompt = closingPracticePrompt = false;
         touched = -1;
     }
     else
@@ -431,6 +437,8 @@ bool Touch(int x, int y)
     }
     if (prompt)
     {
+        if (Training::SetupVisible() && (closingPracticePrompt || promptFrame < 4))
+            return true;
         if (y >= 110 && y < 170 && x >= 40 && x < 280)
         {
             touched = x < 160 ? 0 : 1;
@@ -495,6 +503,7 @@ void Ask()
     prompt = true;
     yes = false;
     promptFrame = 0;
+    closingPracticePrompt = false;
 }
 bool Input(MainMenu &menu)
 {
@@ -512,6 +521,44 @@ bool Input(MainMenu &menu)
     }
     if (prompt)
     {
+        if (Training::SetupVisible())
+        {
+            if (closingPracticePrompt)
+            {
+                if (++practicePromptCloseFrame < MenuFrames)
+                    return true;
+                prompt = closingPracticePrompt = false;
+                if (acceptPracticePrompt)
+                {
+                    Training::ConfirmStart();
+                    return false;
+                }
+                return true;
+            }
+
+            ++promptFrame;
+            if (promptFrame < 4)
+                return true;
+            const bool back = WAS_PRESSED_RAW(TH_BUTTON_RETURNMENU);
+            if (!back && WAS_PRESSED_RAW(TH_BUTTON_DIRECTION))
+            {
+                yes = !yes;
+                g_SoundPlayer.PlaySoundByIdx(SOUND_MOVE_MENU, 0);
+            }
+            if (!back && tap >= 0)
+                yes = tap == 0;
+            if (back || tap >= 0 || WAS_PRESSED_RAW(TH_BUTTON_SELECTMENU))
+            {
+                acceptPracticePrompt = !back && yes;
+                closingPracticePrompt = true;
+                practicePromptCloseFrame = 0;
+                practicePromptCloseOpacity = Ease(promptFrame + 1, 9);
+                if (!acceptPracticePrompt)
+                    g_SoundPlayer.PlaySoundByIdx(SOUND_BACK, 0);
+            }
+            return true;
+        }
+
         ++promptFrame;
         if (WAS_PRESSED_RAW(TH_BUTTON_RETURNMENU))
         {
@@ -779,7 +826,9 @@ void DrawBottom(Renderer &renderer)
     }
     if (prompt)
     {
-        const float t = Ease(promptFrame + 1, 9);
+        const float t = closingPracticePrompt
+                            ? practicePromptCloseOpacity * (1 - SlideProgress(practicePromptCloseFrame))
+                            : Ease(promptFrame + 1, 9);
         Ctr::ScreenBatch::Solid(0, 0, 0, 320, 240, TouhouCtr::Rgba(0, 0, 0, int(217 * t)));
         const auto choice = [t](const char *name, float center, float y, bool selected,
                                 float opacity) {

@@ -31,6 +31,10 @@ void Renderer::SyncTexture(unsigned id)
     {
         return;
     }
+    FinishTextureReads();
+}
+void Renderer::FinishTextureReads()
+{
     if (frames.IsOpen())
     {
         FlushClear();
@@ -91,11 +95,21 @@ void Renderer::SetTextureImage(u32 w, u32 h, PixelFormat, PixelDataType type, co
                              g_GameManager.currentStage == STAGE2;
         const bool mipmapped = village && C3D_TexInitWithParams(
             &t.gpu, nullptr, {512, 512, 2, GPU_RGBA8, GPU_TEX_2D, false});
-        if (!mipmapped && !C3D_TexInit(&t.gpu, std::max<u32>(8, std::bit_ceil(w)),
-                         std::max<u32>(8, std::bit_ceil(h)), format))
+        const auto allocate = [&] {
+            return C3D_TexInit(&t.gpu, std::max<u32>(8, std::bit_ceil(w)),
+                               std::max<u32>(8, std::bit_ceil(h)), format);
+        };
+        if (!mipmapped && !allocate())
         {
-            TouhouCtr::Log::Error("texture %u: allocation failed %lux%lu", bound, w, h);
-            return;
+            // The previous scene may still own the memory until its GPU reads finish.
+            const bool canReclaim = frames.HasRetired() && frames.CanRender();
+            if (canReclaim)
+                FinishTextureReads();
+            if (!canReclaim || !allocate())
+            {
+                TouhouCtr::Log::Error("texture %u: allocation failed %lux%lu", bound, w, h);
+                return;
+            }
         }
         t.width = w;
         t.height = h;

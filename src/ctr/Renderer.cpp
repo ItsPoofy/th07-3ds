@@ -51,6 +51,9 @@ bool Renderer::Init()
     }
     clip = pipeline.ClipLocation();
     uv = pipeline.TextureLocation();
+    eyeFog = std::make_unique<TouhouCtr::LinearEyeFog>();
+    if (!eyeFog->Initialize(pipeline.UniformLocation("eyeFogRow")))
+        return false;
     for (auto &m : matrices)
     {
         m.Identity();
@@ -91,6 +94,8 @@ void Renderer::Exit()
     {
         C3D_TexDelete(&scene);
     }
+    // Release the fog texture while citro3d is still initialized.
+    eyeFog.reset();
     pipeline.Shutdown();
     C3D_Fini();
     gfxExit();
@@ -129,6 +134,7 @@ void Renderer::BeginFrame()
                 textures[id].lastSampled = segment;
         }
     }
+    TouhouCtr::stereo.Begin();
     pipeline.ResetArena();
     pendingBits = 0;
     wideMenu = clipResult = false;
@@ -139,6 +145,7 @@ void Renderer::BeginFrame()
     C3D_FrameDrawOn(target);
     // FrameBegin follows screen composition, which changes citro3d state directly.
     pipeline.Bind();
+    eyeFogBound = false;
     C3D_DepthMap(true, 1, 1);
 }
 void Renderer::EndFrame()
@@ -156,6 +163,7 @@ void Renderer::SwapBuffers()
     }
     FlushClear();
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+    ApplyFog(true);
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
     C3D_DepthMap(true, -1, 0);
     if (frames.ShouldKickBeforeComposition())
@@ -255,6 +263,11 @@ void Renderer::FlushClear()
         frames.NoteSplit();
     }
     C3D_RenderTargetClear(target, (C3D_ClearBits)pendingBits, pendingColor, pendingDepth);
+    if (auto *other = TouhouCtr::stereo.World(); other && gameplay && !gameplayUi)
+    {
+        C3D_RenderTargetClear(other, (C3D_ClearBits)pendingBits, pendingColor, pendingDepth);
+        frames.NoteEntry();
+    }
     pendingBits = 0;
     frames.NoteEntry();
 }
@@ -281,26 +294,34 @@ void Renderer::SetTransformMatrix(TransformMatrix index, const ZunMatrix &m)
     if (index == MATRIX_MODEL)
         return; // Applied to each 3D vertex before submission.
     dirty = true;
-    if (index == MATRIX_PROJECTION)
-    {
+    if (index == MATRIX_VIEW)
         fogDirty = true;
-    }
 }
 void Renderer::ApplyFog(bool screen)
 {
+    // The original enables D3DFOG_LINEAR vertex fog, not table fog.
+    pipeline.state.SetFog(false);
     const bool active = enabled[CAPS_FOG] && !screen && farFog > nearFog;
-    pipeline.state.SetFog(active);
     if (!active)
     {
+        if (eyeFogBound)
+        {
+            eyeFog->Unbind();
+            eyeFogBound = false;
+        }
         return;
     }
-    if (fogDirty)
+    if (!eyeFogBound || fogDirty)
     {
-        // The depth buffer covers the whole 0-1 range.
-        fogTables.Bind(matrices[MATRIX_PROJECTION].m, 0, 1, nearFog, farFog);
+        // World vertices already have their model transforms applied on CPU.
+        // D3D uses row vectors, so view column 2 is the eye-space Z row.
+        const auto &view = matrices[MATRIX_VIEW].m;
+        const auto eyeZ = FVec4_New(view[0][2], view[1][2], view[2][2], view[3][2]);
+        eyeFog->Bind(eyeZ, nearFog, farFog,
+                     TouhouCtr::Rgba(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
+        eyeFogBound = true;
         fogDirty = false;
     }
-    pipeline.state.SetFogColor(TouhouCtr::Rgba(fogColor.bytes.r, fogColor.bytes.g, fogColor.bytes.b, 0));
 }
 void Renderer::Apply(bool screen, bool textured)
 {
@@ -405,7 +426,11 @@ void Renderer::DrawQuads(u32 count)
         return;
     }
     Apply(true, true);
-    pipeline.quads.Draw(batchStart, count);
+    auto submit = [&] { pipeline.quads.Draw(batchStart, count); };
+    if (gameplay && !gameplayUi)
+        TouhouCtr::stereo.Submit(target, clip, 0, viewport.width * worldScale * .5f, submit);
+    else
+        submit();
     TouhouCtr::Profiler::CountDraw(count * 4, textureBound);
     AfterDraw();
 }
@@ -413,7 +438,11 @@ void Renderer::FlushStageQuads()
 {
     if (!stageCount)
         return;
-    pipeline.quads.Draw(stageFirst, stageCount);
+    auto submit = [&] { pipeline.quads.Draw(stageFirst, stageCount); };
+    if (gameplay && !gameplayUi)
+        TouhouCtr::stereo.Submit(target, clip, 30, viewport.width * worldScale * .5f, submit);
+    else
+        submit();
     TouhouCtr::Profiler::CountDraw(stageCount * 4, textureBound);
     stageCount = 0;
     stageVm = nullptr;
@@ -516,7 +545,12 @@ void Renderer::DrawPrimitiveUP(PrimitiveType type, i32 count, const void *data, 
     {
         primitive = GPU_TRIANGLE_FAN;
     }
-    pipeline.quads.DrawArrays(primitive, unsigned(out - pipeline.Arena()), size);
+    auto submit = [&] { pipeline.quads.DrawArrays(primitive, unsigned(out - pipeline.Arena()), size); };
+    if (gameplay && !gameplayUi)
+        TouhouCtr::stereo.Submit(target, clip, !screen && matrices[MATRIX_PROJECTION].m[3][2] < -30 ? 30 : 0,
+                                 viewport.width * worldScale * .5f, submit);
+    else
+        submit();
     TouhouCtr::Profiler::CountDraw(size, textureBound);
     AfterDraw();
 }

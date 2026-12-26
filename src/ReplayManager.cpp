@@ -45,12 +45,14 @@ bool ReplayManager::PreparePlayback()
     const auto tag = file->stageReplayData[index]->unused_28;
     Ctr::Settings options = Ctr::settings;
     options.autoCollect = tag == StageReplayData::AlwaysCollect;
+    options.gameplayBugFixes = 0;
     if (file->stageReplayData[index]->HasPortSettings())
     {
         const unsigned flags = unsigned(tag) >> 16;
         options.autoCollect = flags & 1;
         options.english = (flags & 2) != 0;
         options.newSprites = (flags & 8) != 0;
+        options.gameplayBugFixes = (flags & StageReplayData::GameplayBugFixesFlag) != 0;
     }
     return Ctr::SetReplaySettings(&options);
 }
@@ -279,7 +281,8 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     // TH06's R, version, flags layout. Bit 2 is reserved for its retexture option.
     const auto &options = Ctr::settings;
     const int flags = (options.autoCollect ? 1 : 0) | (options.english ? 2 : 0) |
-                      (options.newSprites ? 8 : 0);
+                      (options.newSprites ? 8 : 0) |
+                      (g_GameManager.gameplayBugFixes ? StageReplayData::GameplayBugFixesFlag : 0);
     replayData->unused_28 = 'R' | (1 << 8) | (flags << 16);
     replayData->grazeInTotal = g_GameManager.globals->grazeInTotal;
     replayData->bombsRemaining = g_GameManager.globals->bombsRemaining;

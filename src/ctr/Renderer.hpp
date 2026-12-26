@@ -5,7 +5,8 @@
 #include <deque>
 #include <touhou_ctr/Danmaku.hpp>
 #include <touhou_ctr/AffineQuad.hpp>
-#include <touhou_ctr/FogTable.hpp>
+#include <touhou_ctr/LinearEyeFog.hpp>
+#include <memory>
 #include <touhou_ctr/FrameLifecycle.hpp>
 #include <touhou_ctr/PixelMath.hpp>
 #include <touhou_ctr/ScreenBatch.hpp>
@@ -59,8 +60,8 @@ class Renderer final : public ZunGraphics
     ZunColor factor{0xffffffff}, clearColor{}, fogColor{};
     u8 alpha{};
     float clearDepth = 1, nearFog{}, farFog{};
-    TouhouCtr::FogTables fogTables;
-    bool fogDirty = true;
+    std::unique_ptr<TouhouCtr::LinearEyeFog> eyeFog;
+    bool fogDirty = true, eyeFogBound = false;
     std::deque<Texture> textures{1};
     unsigned bound{};
     u64 segment = 1;
@@ -79,6 +80,7 @@ class Renderer final : public ZunGraphics
 
     void Apply(bool screen, bool textured);
     void ApplyFog(bool screen);
+    void FinishTextureReads();
     void SyncTexture(unsigned id);
     void ReleaseTexture(unsigned id);
     void Upload(int x, int y, int width, int height, const void *data);
@@ -142,6 +144,8 @@ class Renderer final : public ZunGraphics
     }
     void SetFogColor(ZunColor color) override
     {
+        if (color.color != fogColor.color)
+            fogDirty = true;
         fogColor = color;
     }
     void SetColorOp(TextureOpComponent c, ColorOp op) override

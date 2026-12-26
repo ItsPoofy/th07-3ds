@@ -1,3 +1,4 @@
+#include <touhou_ctr/AssetConversion.hpp>
 #include <bunbunmaru.hpp>
 #include "Records.hpp"
 #include "MusicScreen.hpp"
@@ -98,12 +99,16 @@ bool Initialize(const char *launchPath)
                               static_cast<unsigned long>(__ctru_heap_size / 1024),
                               static_cast<unsigned long>(__ctru_linear_heap_size / 1024));
     // SDL mounts the embedded RomFS before calling main on 3DS.
+#ifndef TH07_EMBED_ASSETS
+    if (!TouhouCtr::ConvertOriginalAssets("sdmc:/3ds/th07"))
+        return false;
+#endif
     FILE *f = fopen(TH07_ASSET_ROOT "asset-version.txt", "rb");
     char assetVersion[32]{};
     const auto versionBytes = f ? fread(assetVersion, 1, sizeof(assetVersion), f) : 0;
     if (f)
         fclose(f);
-    constexpr char expectedVersion[] = "TH07-3DS assets 9\n";
+    constexpr char expectedVersion[] = "TH07-3DS assets 10\n";
     std::unique_ptr<FILE, decltype(&fclose)> records(fopen(TH07_ASSET_ROOT "records.bin", "rb"), fclose);
     if (!records || versionBytes != sizeof(expectedVersion) - 1 ||
         std::memcmp(assetVersion, expectedVersion, sizeof(expectedVersion) - 1))
@@ -141,24 +146,30 @@ bool Poll()
     }
     return true;
 }
-// Older asset folders have no diagnostics.bin. The page then shows values only.
-static void LoadDiagnosticsArt()
+// The shared settings sheet includes the gameplay bug-fix label.
+static bool LoadDiagnosticsArt()
 {
     diagnosticsTileCount = 0;
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_ASSET_ROOT "diagnostics.bin", "rb"), fclose);
     u32 count = 0;
     if (!file || fread(&count, 4, 1, file.get()) != 1 || count > std::size(diagnosticsTiles) ||
         fread(diagnosticsTiles, sizeof(Tile), count, file.get()) != count)
-        return;
+        return false;
+    auto *end = diagnosticsTiles + count;
+    if (std::none_of(diagnosticsTiles, end, [](const Tile &tile) {
+            return memchr(tile.name, 0, sizeof(tile.name)) && !strcmp(tile.name, "Gameplay Bug Fixes");
+        }))
+        return false;
     if ((!diagnosticsSheet.data && !C3D_TexInit(&diagnosticsSheet, 512, 256, GPU_RGBA8)) ||
         fread(diagnosticsSheet.data, diagnosticsSheet.size, 1, file.get()) != 1)
     {
         TouhouCtr::Log::Error("Failed to load diagnostics.bin");
-        return;
+        return false;
     }
     C3D_TexFlush(&diagnosticsSheet);
     C3D_TexSetFilter(&diagnosticsSheet, GPU_LINEAR, GPU_LINEAR);
     diagnosticsTileCount = count;
+    return true;
 }
 // Most callers pass string literals, so a key's address usually finds its
 // earlier result. A reused buffer keeps one entry, updated when its name changes.
@@ -255,7 +266,7 @@ bool LoadMenuArt()
 bool InitDisplay()
 {
     active = true;
-    top = TouhouCtr::CreateScreenTarget(GFX_TOP);
+    top = TouhouCtr::stereo.Initialize(256);
     bottom = TouhouCtr::CreateScreenTarget(GFX_BOTTOM);
     if (!top || !bottom || !C3D_TexInit(&sheet, 1024, 512, GPU_RGBA8))
     {
@@ -263,7 +274,8 @@ bool InitDisplay()
     }
     if (!C3D_TexInit(&bars, 256, 256, GPU_RGBA8) || !LoadMenuArt())
         return false;
-    LoadDiagnosticsArt();
+    if (!LoadDiagnosticsArt())
+        return false;
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(TH07_ASSET_ROOT "menu-background.bin", "rb"), fclose);
     if (!file || !C3D_TexInit(&menuBackground, 512, 256, GPU_RGBA8) ||
         fread(menuBackground.data, menuBackground.size, 1, file.get()) != 1)
@@ -371,10 +383,7 @@ void ShutdownDisplay()
         C3D_TexDelete(&diagnosticsSheet);
     diagnosticsSheet = {};
     diagnosticsTileCount = 0;
-    if (top)
-    {
-        C3D_RenderTargetDelete(top);
-    }
+    TouhouCtr::stereo.Shutdown();
     if (bottom)
     {
         C3D_RenderTargetDelete(bottom);
@@ -508,6 +517,7 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
     }
     Ctr::ScreenBatch::Flush();
     TouhouCtr::ClearTarget(top, 0xff000000);
+    TouhouCtr::stereo.ClearTop(0x000000ff);
     // The gameplay panel overwrites the entire depthless lower screen.
     // Retain the clear for translucent replacements and the atlas fallback.
     if (!game || Records::Active() || !opaqueHudTile || !hudTile.data)
@@ -579,10 +589,10 @@ static void DrawScreens(C3D_Tex &scene, Renderer &renderer)
         const auto pixel = [scale](int n) { return int(std::lround(n * scale)); };
         const int w = pixel(384), h = pixel(448);
         // OG uses the playfield opening in the PC frame, leaving room for its right HUD.
+        Ctr::ScreenBatch::WorldImage(true);
         Draw(scene, pixel(32), scene.height - pixel(16) - h, w, h, std::round(left), offset, 1);
-        Ctr::ScreenBatch::Flush();
+        Ctr::ScreenBatch::WorldImage(false);
         // The UI layer already contains alpha-weighted RGB.
-        Ctr::ScreenBatch::Flush();
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA,
                        GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
         if (full)

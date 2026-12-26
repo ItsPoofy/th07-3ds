@@ -46,6 +46,15 @@ Screen screen;
 bool custom;
 int cursor, parent, listRow, tap = -1, tapX, held, delay;
 int choices[32], choiceCount;
+void ResetPanelTransition();
+
+void ChangeScreen(Screen next)
+{
+    screen = next;
+    delay = MenuFrames;
+    held = 0;
+    tap = -1;
+}
 constexpr const char *targets[] = {"最初から", "道中",         "中ボス",  "ボス",
                                    "通常攻撃", "スペルカード", "フレーム"};
 constexpr const char *fields[] = {"ステージ", "開始地点",   "場面",
@@ -174,6 +183,41 @@ int First()
 {
     return std::clamp(cursor - 4, 0, std::max(0, Rows() - 8));
 }
+// The draw and input paths share the same availability rules.
+bool RowEnabled(int row)
+{
+    if (row < 0 || row >= Rows())
+        return false;
+    if (screen == Options)
+        return row == Rows() - 1 || OptionEnabled(row);
+    if (screen == List)
+        return FieldAt(parent) != Detail || !SectionTarget() || Known(Card(choices[row]));
+    if (screen == Setup)
+    {
+        const int field = FieldAt(row);
+        if (field == StageChoice)
+            return setup.difficulty < 4;
+        if (field == Launch)
+            return Startable();
+        if (field == Detail && SectionTarget())
+            return setup.section >= 0 && Known(Card(setup.section));
+    }
+    return true;
+}
+int EnabledRow(int from, int direction)
+{
+    const int count = Rows();
+    if (!count)
+        return -1;
+    for (int i = 0; i < count; ++i)
+    {
+        const int row = Wrap(from + i * direction, count);
+        if (RowEnabled(row))
+            return row;
+    }
+    return -1;
+}
+
 int Value(int field)
 {
     if (field == StageChoice)
@@ -326,9 +370,9 @@ void ChangeOption(int direction)
 void EnterSetup(MainMenu &menu)
 {
     menu.SetMenuState(MENU_STATE_SELECT_PRACTICE_STAGE);
-    screen = Setup;
+    ChangeScreen(Setup);
+    ResetPanelTransition();
     cursor = 0;
-    delay = MenuFrames;
     g_GameManager.practice = 1;
     int difficulty = g_Supervisor.cfg.defaultDifficulty;
     if (difficulty >= 4)
@@ -427,11 +471,10 @@ void Sound(int sound)
 
 void OpenMode()
 {
-    screen = Mode;
+    ChangeScreen(Mode);
+    ResetPanelTransition();
     custom = false;
     cursor = 0;
-    delay = MenuFrames;
-    tap = -1;
 }
 int ModeIndex()
 {
@@ -524,7 +567,7 @@ bool Input(MainMenu &menu)
                 WAS_PRESSED_RAW(TH_BUTTON_RETURNMENU))
             {
                 Sound(SOUND_BACK);
-                screen = Mode;
+                ChangeScreen(Mode);
                 cursor = custom;
                 return true;
             }
@@ -618,46 +661,41 @@ bool Input(MainMenu &menu)
                                                                  : 0;
     if (tap >= 0)
     {
-        cursor = tap;
+        const int touched = tap;
         tap = -1;
-        if ((screen == Options && cursor != Rows() - 1 && cursor != Route) ||
-            (screen == Setup && FieldAt(cursor) == Detail && setup.target == Frame))
+        if (!RowEnabled(touched))
+            return true;
+        // Match TH06: first tap focuses a row; a second tap activates it
+        // or adjusts its value, instead of instantly changing a setting.
+        if (cursor != touched)
         {
-            horizontal = tapX < 160 ? -1 : 1;
+            cursor = touched;
+            Sound(SOUND_MOVE_MENU);
+            return true;
         }
+        if (screen == Options && cursor != Rows() - 1 && tapX >= 160)
+            horizontal = 1;
+        else if (screen == Setup && FieldAt(cursor) < Settings && tapX >= 160)
+            horizontal = 1;
         else
-        {
             accept = true;
-        }
     }
     if (vertical)
     {
-        const int count = Rows();
-        for (int i = 0; i < count; ++i)
+        const int next = EnabledRow(cursor + vertical, vertical);
+        if (next >= 0 && next != cursor)
         {
-            cursor = Wrap(cursor + vertical, count);
-            if (screen == Options && cursor != count - 1 && !OptionEnabled(cursor))
-            {
-                continue;
-            }
-            if (screen == Setup && FieldAt(cursor) == StageChoice && setup.difficulty >= 4)
-            {
-                continue;
-            }
-            if (screen == List && FieldAt(parent) == Detail && SectionTarget() &&
-                !Known(Card(choices[cursor])))
-            {
-                continue;
-            }
-            break;
+            cursor = next;
+            Sound(SOUND_MOVE_MENU);
         }
-        Sound(SOUND_MOVE_MENU);
         return true;
     }
     if (!accept && !back && !horizontal)
     {
         return true;
     }
+    if (!back && !RowEnabled(cursor))
+        return true;
     Sound(back ? SOUND_BACK : accept ? SOUND_SELECT : SOUND_MOVE_MENU);
     if (screen == Mode)
     {
@@ -688,7 +726,7 @@ bool Input(MainMenu &menu)
             {
                 setup.values[Route] = cursor;
             }
-            screen = Options;
+            ChangeScreen(Options);
             cursor = Route;
         }
         return true;
@@ -706,7 +744,7 @@ bool Input(MainMenu &menu)
                 }
                 Choose(field, choices[cursor]);
             }
-            screen = Setup;
+            ChangeScreen(Setup);
             cursor = parent;
         }
         else if (screen == Options)
@@ -721,7 +759,7 @@ bool Input(MainMenu &menu)
             }
             else if (cursor == Route && accept)
             {
-                screen = RouteList;
+                ChangeScreen(RouteList);
                 cursor = setup.values[Route];
             }
             else if (OptionEnabled(cursor))
@@ -731,7 +769,10 @@ bool Input(MainMenu &menu)
         }
         else
         {
-            cursor = std::clamp(cursor + horizontal * 8, 0, Rows() - 1);
+            const int next = EnabledRow(std::clamp(cursor + horizontal * 8, 0, Rows() - 1),
+                                        horizontal < 0 ? -1 : 1);
+            if (next >= 0)
+                cursor = next;
         }
         return true;
     }
@@ -759,8 +800,8 @@ bool Input(MainMenu &menu)
     {
         if (accept)
         {
-            screen = Options;
-            cursor = 0;
+            ChangeScreen(Options);
+            cursor = EnabledRow(0, 1);
         }
     }
     else if (field == Detail && setup.target == Frame)
@@ -781,8 +822,16 @@ bool Input(MainMenu &menu)
         }
         if (accept)
         {
+            const Screen previous = screen;
             screen = List;
-            cursor = listRow;
+            const int next = EnabledRow(listRow, 1);
+            if (next < 0)
+            {
+                screen = previous;
+                return true;
+            }
+            ChangeScreen(List);
+            cursor = next;
         }
         else
         {
@@ -851,6 +900,13 @@ struct Panel
 Panel currentPanel, previousPanel;
 int panelFrame = MenuFrames;
 bool backwards;
+void ResetPanelTransition()
+{
+    currentPanel = {};
+    previousPanel = {};
+    panelFrame = MenuFrames;
+    backwards = false;
+}
 u32 RowColor(bool selected, bool enabled, unsigned alpha)
 {
     if (!enabled)
@@ -880,19 +936,18 @@ Row BuildRow(int i)
         {
             value += '0';
         }
-        return {labels[i], value, -1, OptionEnabled(i)};
+        return {labels[i], value, -1, RowEnabled(i)};
     }
     const bool list = screen == List;
     const int field = FieldAt(list ? parent : i);
     if (field >= Settings)
     {
-        return {Label(field), "", -1, field != Launch || Startable()};
+        return {Label(field), "", -1, RowEnabled(i)};
     }
     int value = list ? choices[i] : Value(field);
     const bool entry = field == Detail && SectionTarget();
     const int card = entry ? Card(value) : -1;
-    const bool enabled =
-        (!entry || (value >= 0 && Known(card))) && (field != StageChoice || setup.difficulty < 4);
+    const bool enabled = RowEnabled(i);
     const auto name = Name(field, value);
     if (list)
     {

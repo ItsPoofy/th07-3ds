@@ -22,7 +22,7 @@ OPTIONS = ("Gameplay", "Controls", "Display", "Audio", "Content", "Language", "P
            "Toggle Fire", "Toggle Focus", "Key Config", "Screen Mode", "Focus Hitbox",
            "Quick Info", "Boss Bar", "FPS Counter", "Rank Display", "BGM", "SFX", "Back", "Sound Effect", "Allow 200%")
 # The Diagnostics page has its own sheet; the menu sheet is nearly full.
-DIAGNOSTICS = ("Diagnostics", "Performance Log", *(name + " Log" for name in LOG_CATEGORIES), "Error")
+DIAGNOSTICS = ("Diagnostics", "Performance Log", *(name + " Log" for name in LOG_CATEGORIES), "Error", "Gameplay Bug Fixes")
 CONTROLS = ("Shot", "Bomb", "Slow", "Pause", "Skip", "Back")
 VALUES = ("English", "日本語", "Always", "Max Power Only", "Top", "Top Alt", "Original", "Modern", "New", "OG", "On", "Off", "%", *"0123456789")
 KEYS = ("START", "Press Key", "A", "B", "X", "Y", "L", "R")

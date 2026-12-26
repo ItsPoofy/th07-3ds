@@ -1846,7 +1846,12 @@ void Player::UpdateBombProjectiles()
 
 void Player::UpdateBorderAndBombState()
 {
-    if (this->borderState != BORDER_NONE && !this->bombInfo.isInUse &&
+    // A queued border cannot interrupt the death/respawn animation after
+    // the deathbomb window has closed.
+    const bool deathCommitted = g_GameManager.gameplayBugFixes &&
+        (this->playerState == PLAYER_STATE_SPAWNING ||
+         (this->playerState == PLAYER_STATE_DEAD && this->respawnTimer == 0));
+    if (!deathCommitted && this->borderState != BORDER_NONE && !this->bombInfo.isInUse &&
         IS_PRESSED_GAME(TH_BUTTON_BOMB))
     {
         BreakBorder();

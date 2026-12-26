@@ -19,6 +19,7 @@ void ExInsShootBulletsAlongLaser(Enemy *enemy, EclRawInstr *instr);
 void ExInsEffect1eAccel(Enemy *enemy, EclRawInstr *instr);
 void ExInsYoumuSetGameSpeed(Enemy *enemy, EclRawInstr *instr);
 void ExInsYoumuRestoreGameSpeed(Enemy *enemy, EclRawInstr *instr);
+void RestoreGameSpeed(bool forceIntegerTimer);
 void ExInsBurstLargeBullets(Enemy *enemy, EclRawInstr *instr);
 void ExInsYoumuCurveBulletsBelow(Enemy *enemy, EclRawInstr *instr);
 void ExInsYoumuRedirectBulletsToPlayer(Enemy *enemy, EclRawInstr *instr);

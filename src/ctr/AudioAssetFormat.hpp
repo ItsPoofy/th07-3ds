@@ -29,7 +29,7 @@ inline bool Valid(const MusicHeader &header)
 }
 inline bool Valid(const PcmHeader &header)
 {
-    return header.magic == PcmMagic && header.rate >= MinimumRate && header.rate <= MaximumRate &&
+    return header.magic == PcmMagic && header.rate == 44100 &&
            header.channels >= 1 && header.channels <= 2 && header.frames > 0 && header.frames < MaximumRate * 30;
 }
 } // namespace CtrAudioAssets

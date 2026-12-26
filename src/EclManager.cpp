@@ -690,7 +690,7 @@ void EclManager::BeginSpellcard(Enemy *enemy, EclRawInstr *instr)
     enemy->specialEffect->vm.scaleInterpFinal.y = 1.0f / 8.0f;
     enemy->specialEffect->pos = enemy->pos;
     enemy->customSpecialEffectPos = 0;
-    if (!g_GameManager.replay)
+    if (!g_GameManager.replay && !Ctr::Training::running)
     {
         catk = &g_GameManager.catk[g_EnemyManager.spellcardInfo.spellcardIdx];
         nameCsum = 0;
@@ -764,7 +764,7 @@ void EclManager::EndSpellcard()
                         g_EnemyManager.spellcardInfo.grazeBonusScore;
                 g_Gui.ShowSpellcardBonus(score);
                 g_GameManager.AddScore(score);
-                if (!g_GameManager.replay)
+                if (!g_GameManager.replay && !Ctr::Training::running)
                 {
                     nameCsum = 0;
                     i = strlen(catk->name);
@@ -1330,6 +1330,11 @@ restart:
                 laserProps->duration = laserInstrArgs[8].i;
                 laserProps->endTime = laserInstrArgs[9].i;
                 laserProps->hitboxStartTime = laserInstrArgs[10].i;
+                // Alice's midboss doll beam must finish its warning before
+                // it can hit. The original threshold precedes the active beam.
+                if (g_GameManager.gameplayBugFixes && g_GameManager.currentStage == STAGE3 &&
+                    enemy->currentContext.subId == 29)
+                    laserProps->hitboxStartTime = laserProps->startTime + 1;
                 laserProps->hitboxEndTime = laserInstrArgs[11].i;
                 laserProps->flags = laserInstrArgs[12].u;
 
@@ -1594,6 +1599,21 @@ restart:
             case ECL_SET_RUN_INTERRUPT:
                 enemy->runInterrupt = GET_INT_VALUE(enemy, 0);
             handle_interrupt:
+                // Stage-four sister interrupts replace their entire phase.
+                // Keeping abandoned contexts fills the 15-entry call stack
+                // and can make a later return resume the previous attack.
+                if (g_GameManager.gameplayBugFixes && g_GameManager.currentStage == STAGE4 &&
+                    enemy->isBoss && enemy->bossId >= 1 && enemy->bossId <= 3 &&
+                    enemy->runInterrupt >= 0 && enemy->runInterrupt <= 12)
+                {
+                    enemy->stackDepth = 0;
+                    enemy->periodicCallbackSub = -1;
+                    enemy->currentContext.isPeriodicSub = 0;
+                    enemy->currentContext.func = nullptr;
+                    g_EclManager.CallEclSub(&enemy->currentContext, enemy->interrupts[enemy->runInterrupt]);
+                    enemy->runInterrupt = -1;
+                    goto restart;
+                }
                 enemy->currentContext.curInstr = (EclRawInstr *)((u8 *)instr + instr->size);
                 if (!enemy->noStackRet)
                 {

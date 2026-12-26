@@ -184,7 +184,8 @@ struct GameManager
     ZunGlobals *globals;
     i8 isTimeStopped;
     i8 slowModeSlowActive;
-    // pad 2
+    bool gameplayBugFixes;
+    // pad 1
     i32 difficulty;
     u32 difficultyMask;
     struct Catk catk[SPELLCARD_COUNT];
@@ -233,6 +234,7 @@ struct GameManager
     i32 maxRetries;
     Rank rank;
     i32 subrank;
+    u16 finalSlowdownTicks;
 };
 
 extern GameManager g_GameManager;

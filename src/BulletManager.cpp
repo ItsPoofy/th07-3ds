@@ -587,7 +587,7 @@ Laser *BulletManager::SpawnLaserPattern(EnemyLaserShooter *laserShooter)
     laser = this->lasers;
     if (this->screenClearTime != 0 && (laserShooter->flags & 4) == 0)
     {
-        return laser;
+        return g_GameManager.gameplayBugFixes ? nullptr : laser;
     }
 
     for (i = 0; i < ARRAY_SIZE_SIGNED(this->lasers); i++, laser++)
@@ -640,6 +640,8 @@ Laser *BulletManager::SpawnLaserPattern(EnemyLaserShooter *laserShooter)
         laser->vm1.UpdatePrev();
         break;
     }
+    if (g_GameManager.gameplayBugFixes && i == ARRAY_SIZE_SIGNED(this->lasers))
+        return nullptr;
     return laser;
 }
 
@@ -1303,19 +1305,20 @@ u32 BulletManager::OnDraw(BulletManager *arg)
     TouhouCtr::Profiler::SectionScope bulletsTiming(Ctr::Diagnostics::Section::BulletsDraw);
 
     TouhouCtr::Profiler::SectionScope geometry(TouhouCtr::Profiler::FrameSection::Geometry);
-    TouhouCtr::SpriteOrder<MAX_BULLETS, 12, MAX_TEXTURES + 1> order;
+    // Retail prepends slots traversed in the order 0, N-1, ... 1 to six
+    // collision-type lists. Draw each group in ascending slot order, with
+    // slot zero last. Blend and texture sorting changes translucent overlaps.
+    TouhouCtr::SpriteOrder<MAX_BULLETS, 6, 1> order;
+    const auto add = [&](unsigned slot) {
+        const auto &sprites = arg->bullets[slot].payload->sprites;
+        order.Add(slot, sprites.collisionType, 0);
+    };
     SlotMask<MAX_BULLETS>::Cursor slots(arg->occupied);
     for (unsigned slot = slots.Next(); slot < MAX_BULLETS; slot = slots.Next())
-    {
-        const auto &bullet = arg->bullets[slot];
-        const auto &sprites = bullet.payload->sprites;
-        const auto &vm = bullet.state == BULLET_DESPAWN ? sprites.spriteSpawnEffectDonut : sprites.spriteBullet;
-        const u16 group = vm.blendMode * 6 + sprites.collisionType;
-        const u16 tex = vm.sprite && unsigned(vm.sprite->sourceFileIndex) < MAX_TEXTURES ?
-            vm.sprite->sourceFileIndex + 1 : 0;
-        order.Add(slot, group, tex);
-    }
-    // Keep the working set small and preserve the sorted sequence exactly.
+        if (slot != 0)
+            add(slot);
+    if (arg->occupied.bits[0] & 1u)
+        add(0);
     ParticleStream stream;
     order.Visit([&](unsigned slot) { stream.Append(arg->bullets[slot].PrepareDraw()); });
     stream.Flush();

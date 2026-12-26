@@ -225,70 +225,6 @@ void UpdatePortrait(int side)
     expressions[side].Tick();
 }
 
-// Ignore translucent effects such as Youmu's phantom and isolated edge pixels.
-int PortraitInset(const C3D_Tex &texture, const AnmLoadedSprite &sprite, int left, int width)
-{
-    if (texture.fmt != GPU_RGBA8 && texture.fmt != GPU_RGBA4)
-        return 0;
-    const int x = int(sprite.startPixelInclusive.x) + left;
-    const int y = int(sprite.startPixelInclusive.y);
-    if (x < 0 || y < 0 || x + width > texture.width)
-        return 0;
-
-    const int rows = std::min(int(sprite.heightPx), texture.height - y);
-    for (int row = 0; row < rows; ++row)
-    {
-        int opaque = 0;
-        for (int column = 0; column < width; ++column)
-        {
-            const auto offset = TouhouCtr::TexelOffset(x + column, y + row, texture.width);
-            const bool solid = texture.fmt == GPU_RGBA8 ?
-                (static_cast<const u32 *>(texture.data)[offset] & 255) >= 224 :
-                (static_cast<const u16 *>(texture.data)[offset] & 15) >= 14;
-            if (solid && ++opaque == 8)
-                return std::max(0, row - 12);
-        }
-    }
-    return 0;
-}
-
-// Compress the height differences to keep faces clear of the fixed nameplates.
-// Use the expression's owner so a midboss and boss can crossfade independently.
-int PortraitOffset(int side, int index)
-{
-    constexpr int tall = -4, average = 0, shorter = 10, shortest = 13;
-    if (side == 0)
-    {
-        if (g_GameManager.character == CHAR_SAKUYA)
-            return tall;
-        return g_GameManager.character == CHAR_MARISA ? shorter : average;
-    }
-
-    switch (enemyIndex)
-    {
-    case 0:  // Cirno
-    case 2:  // Chen midboss
-    case 3:  // Chen boss
-    case 12: // Chen Extra
-        return shortest;
-    case 7:  // Prismriver sisters
-        return shorter;
-    case 8:  // Youmu midboss
-    case 9:  // Youmu boss
-    case 10: // Youmu stage 6
-        return shorter;
-    case 11: // Yuyuko
-        return average;
-    case 13: // Ran
-    case 14:
-        return average;
-    case 15: // Yukari
-        return tall;
-    default:
-        return average;
-    }
-}
-
 void DrawExpression(Renderer &renderer, int side, int index, int alpha)
 {
     const auto *sprite = g_AnmManager->GetSprite(faceBase[side] + index);
@@ -304,22 +240,18 @@ void DrawExpression(Renderer &renderer, int side, int index, int alpha)
     }
     Tex3DS_SubTexture sub{u16(sprite->widthPx), u16(sprite->heightPx), sprite->uvStart.x,
                           1 - sprite->uvStart.y, sprite->uvEnd.x, 1 - sprite->uvEnd.y};
+    // Frame the 126-pixel PC strip at sidebar width. Trim the upper rows
+    // only where the face would run into the name panel. Order follows encounters.
+    constexpr int enemyTrim[] = {12, 12, 36, 36, 20, 20, 0, 24,
+                                 36, 36, 0, 8, 36, 32, 32, 70};
+    static_assert(std::size(enemyTrim) == std::size(encounters));
     constexpr float scale = 97.f / 126;
+    const int top = settings.mode == TopOnly ? 30 : 54;
+    const int firstRow = side ? enemyTrim[enemyIndex] : 8;
     const int width = std::min<int>(126, sub.width);
     const int left = (sub.width - width) / 2;
-    struct Inset
-    {
-        int spriteId = -1;
-        int rows = 0;
-    };
-    static Inset cache[2][hidden];
-    auto &inset = cache[side][index];
-    if (inset.spriteId != sprite->spriteId)
-        inset = {sprite->spriteId, PortraitInset(*gpu, *sprite, left, width)};
-
-    const int top = (settings.mode == TopOnly ? 26 : 50) + PortraitOffset(side, index);
-    const int height = std::min(sub.height - inset.rows, int((240 - top) / scale + .5f));
-    Crop({gpu, &sub}, left, inset.rows, width, height,
+    const int height = std::min(sub.height - firstRow, int((240 - top) / scale + .5f));
+    Crop({gpu, &sub}, left, firstRow, width, height,
          (side ? 303 : 0) + (97 - width * scale) / 2, top, scale, scale, alpha);
 }
 
@@ -727,7 +659,7 @@ static void RightFigures(const char *text, int y, float scale)
 static void DrawTopModeBottom(TouhouCtr::ScreenImage panel)
 {
     ScreenBatch::Solid(0, 0, 0, 320, 240, TouhouCtr::Rgba(17, 9, 27, 173));
-    Crop(panel, 128, 0, 128, 256, 211, 7, .8f, .8f, 140);
+    Crop(panel, 128, 0, 128, 256, 211, (240 - 256 * .8f) / 2, .8f, .8f, 140);
     const auto *stats = g_GameManager.globals;
     if (!stats)
     {

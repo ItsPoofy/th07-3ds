@@ -9,6 +9,7 @@ class Renderer;
 namespace Selection
 {
 bool ArtLoaded();
+bool LoadArt();
 void LoadScores(ScoreDat *scores);
 void Close();
 bool Capture(MainMenu &menu);

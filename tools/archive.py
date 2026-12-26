@@ -15,19 +15,22 @@ def decompress(data, size):
             bit += 1
         return value
 
+    def emit(value):
+        window[(len(output) + 1) % 8192] = value
+        output.append(value)
+
     while len(output) < size:
         if read(1):
-            literal = read(8)
-            window[(len(output)+1) % 8192] = literal
-            output.append(literal)
-        else:
-            start = read(13)
-            if not start:
-                break
-            for index in range(read(4)+3):
-                value = window[(start+index) % 8192]
-                window[(len(output)+1) % 8192] = value
-                output.append(value)
+            emit(read(8))
+            continue
+
+        start = read(13)
+        if not start:
+            break
+        # Back-references may overlap their output, so look up each byte
+        # only after writing the preceding byte into the ring buffer.
+        for index in range(read(4) + 3):
+            emit(window[(start + index) % 8192])
     if len(output) != size:
         raise ValueError("Incomplete PBG4 entry")
     return output

@@ -6,6 +6,9 @@ Touhou 7 for the 3DS is a port of **Touhou Youyoumu ~ Perfect Cherry Blossom** f
 
 ## Features
 
+- Adjust stage depth with the 3D slider.
+- Turn on **Catch Up** to recover lost time when frames run late.
+- Choose whether to apply fixes for original gameplay bugs.
 - Use Custom Practice to practice at any specific point in a stage.
 - Use original or new player sprites.
 - Remap controls and set shooting and focus to toggle.
@@ -33,10 +36,22 @@ Screenshots taken in Azahar.
 
 - A homebrew-enabled 3DS or 2DS.
 - The original Japanese **Perfect Cherry Blossom 1.00b** with unmodified `th07.dat` and `thbgm.dat` files.
-- A Windows PC to run the asset converter.
-- DSP firmware dumped on your console for audio. See [3DS Hacks Guide](https://3ds.hacks.guide/finalizing-setup.html).
 
 ## Installation
+
+### Drag and drop (CIA)
+
+Install `th07.cia` from the [latest release](https://github.com/ItsPoofy/th07-3ds/releases/latest) or scan the release QR code with FBI. Conversion on the 3DS may take much longer than [conversion on Windows](#convert-on-windows). Keep the console connected to power.
+
+Drag the original files into an empty `/3ds/th07/assets/` folder on the SD card. Copy `th07.dat` and `thbgm.dat` directly into that folder.
+
+Launch the game and press **A** to convert.
+
+After verification, the game moves the original files to `/3ds/th07/backup/`. Press **A** to keep them or **X** twice to delete them. Keep a copy on your PC.
+
+[OpenDSP](https://github.com/Cellenseres/OpenDSP) supplies the audio firmware.
+
+### Convert on Windows
 
 1. Download `TH07-Asset-Converter.exe` and either `th07.3dsx` or `th07.cia` from the [latest release](https://github.com/ItsPoofy/th07-3ds/releases/latest). Put the converter in a writable folder on your PC, separate from the game folder.
 2. Run it and select the folder containing `th07.dat` and `thbgm.dat`.
@@ -51,6 +66,8 @@ Choose how to launch the game.
 [![Download the latest CIA with FBI](docs/download-cia-qr.png)](https://github.com/ItsPoofy/th07-3ds/releases/latest/download/th07.cia)
 
 ## Updates
+
+When upgrading from 1.1.0 or earlier, install the new CIA or 3DSX manually and [convert your original files again](#installation) for the updated settings menu. Replace only `/3ds/th07/assets/` and keep your saves and replays.
 
 Open **Option > Check for Updates** and press A to install. The updater downloads the `.bin` files and `bunbunmaru.txt` automatically. If a download stops, check again to resume it.
 
